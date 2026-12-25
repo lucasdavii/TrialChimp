@@ -1,4 +1,4 @@
-TrialChimp
+# TrialChimp
 
 [English](README.md) | **Português (Brasil)**
 
