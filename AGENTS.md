@@ -3,13 +3,13 @@
 ## Identidade e escopo
 
 - O TrialChimp é um produto de engenharia de testes e confiabilidade de APIs. Preserve a especificação vigente v1.1 e o roadmap incremental.
-- Desenvolva de dentro para fora. Valide o núcleo Python independente pela CLI antes de evoluir a interface. A Sessão 01 foi concluída pedagogicamente e a v0.1 segue em desenvolvimento.
+- Desenvolva de dentro para fora. Valide o núcleo Python independente pela CLI antes de evoluir a interface.
 - Trabalhe dentro dos requisitos da entrega. Não invente funcionalidades nem antecipe itens de versões futuras sem autorização.
 - Mantenha as alterações nos arquivos relacionados à entrega. Justifique refatorações extensas e só remova código ou documentação quando houver necessidade comprovada. Obtenha aprovação para mudanças arquiteturais significativas.
 
 ## Metodologia e fluxo
 
-Use IA intensivamente na implementação e acompanhe o produto por entregas verificáveis. Conforme a D-010, a formação profissional segue em paralelo. Evite transformar cada implementação em aula ou exigir domínio prévio das bibliotecas. Mantenha revisão técnica, atenção à segurança e responsabilidade pelas entregas.
+Use IA como apoio à implementação, com entregas verificáveis, revisão técnica, atenção à segurança e responsabilidade pelos resultados.
 
 1. Consulte os requisitos e a documentação relevante.
 2. Inspecione o código e o estado do Git.
@@ -52,9 +52,8 @@ Use IA intensivamente na implementação e acompanhe o produto por entregas veri
 - Não adicione automaticamente trailers `Co-authored-by` referentes à IA. Não inclua assinaturas, créditos promocionais ou referências desnecessárias à ferramenta nos commits.
 - Respeite as exigências de atribuição, licenciamento e transparência aplicáveis ao código utilizado.
 
-## Integração com o LC Mind
+## Documentação
 
-- Use o vault LC Mind como fonte estratégica e técnica. Respeite o `AGENTS.md` na raiz do vault e consulte as notas relevantes antes de decisões importantes.
-- Em `02 — Projetos/TrialChimp/`, consulte as notas `TrialChimp — Visão Geral`, `TrialChimp — Especificação do Produto`, `TrialChimp — Roadmap`, `TrialChimp — Arquitetura`, `TrialChimp — Decisões Técnicas` (D-007 e D-010), `TrialChimp — Requisitos Não Funcionais` e `TrialChimp — Sessão 01 — Fundação técnica`. Em `03 — Aprendizado/`, consulte `Metodologia de formação profissional`.
-- Use caminhos relativos à raiz do vault como referência e mantenha a especificação completa na fonte. Se houver divergência entre documentos, informe-a explicitamente.
-- Modifique o LC Mind somente com autorização. Se o vault ou uma nota estiver inacessível, informe a limitação sem presumir seu conteúdo.
+- Consulte os requisitos, o roadmap, as decisões arquiteturais e os registros de validação disponíveis e autorizados antes de decisões importantes.
+- Se a documentação necessária estiver inacessível ou apresentar divergências, informe a limitação ao proprietário sem presumir seu conteúdo.
+- Atualize a documentação pública pertinente à entrega. Modifique documentação interna somente com autorização explícita e preserve sua privacidade.
