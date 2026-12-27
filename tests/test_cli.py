@@ -87,7 +87,7 @@ def test_check_passes_timeout_to_get(monkeypatch, capsys, options, expected):
     monkeypatch.setattr(
         "sys.argv",
         [
-            "trialchimp", "check", "--url", "http://localhost/health?token=private-value",
+            "trialchimp", "check", "--compact", "--url", "http://localhost/health?token=private-value",
             *options,
         ],
     )

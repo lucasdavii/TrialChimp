@@ -3,6 +3,7 @@ import socket
 import subprocess
 import sys
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 import httpx
@@ -61,6 +62,27 @@ def test_cli_version():
     assert result.stderr == ""
 
 
+def test_cli_without_arguments_shows_onboarding_with_existing_exit_code():
+    result = run_cli()
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"TrialChimp v{version('trialchimp')}\n"
+        "API Testing & Reliability Toolkit\n\n"
+        "New to TrialChimp?\n"
+        "Read the README or use --help to get started.\n\n"
+        "Documentation:\nhttps://github.com/lucasdavii/TrialChimp\n"
+    )
+
+
+def test_cli_help_links_to_documentation():
+    result = run_cli("--help")
+    assert result.returncode == 0
+    assert "Documentation: https://github.com/lucasdavii/TrialChimp" in result.stdout
+    assert "New to TrialChimp?" not in result.stdout
+    assert result.stderr == ""
+
+
 @pytest.mark.parametrize(
     ("path", "status", "exit_code"),
     [
@@ -71,7 +93,7 @@ def test_cli_version():
     ],
 )
 def test_check_against_demo_api(demo_url, path, status, exit_code):
-    result = run_cli("check", "--url", f"{demo_url}{path}")
+    result = run_cli("check", "--compact", "--url", f"{demo_url}{path}")
     assert result.returncode == exit_code
     assert result.stdout == f"HTTP {status}\n"
     assert result.stderr == ""
@@ -148,10 +170,40 @@ def test_cli_missing_url():
     assert result.stdout == ""
 
 
-def test_scan_still_simulates_discovery_without_exposing_url():
-    result = run_cli("scan", "--url", "http://localhost/?token=private-value")
+def test_scan_fetches_openapi_without_exposing_url(demo_url):
+    result = run_cli("scan", "--url", f"{demo_url}/openapi.json?token=private-value")
     assert result.returncode == 0
-    assert "Endpoint discovery is simulated." in result.stdout
-    assert "Timeout: 30s" in result.stdout
+    assert 'GET "/health"' in result.stdout
+    assert 'Path "item_id" (Required)' in result.stdout
+    assert "Discovered operations: 5" in result.stdout
+    assert "No endpoints were executed." in result.stdout
+    assert "Description:" in result.stdout
+    assert "New to TrialChimp?" not in result.stdout
     assert "private-value" not in result.stdout
     assert result.stderr == ""
+
+
+def test_scan_http_failure_is_sanitized(demo_url):
+    result = run_cli("scan", "--url", f"{demo_url}/missing?token=private-value")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "OpenAPI request returned HTTP 404 Not Found.\n"
+
+
+@pytest.mark.parametrize(("path", "diagnostic"), [
+    ("/health/", "OpenAPI request returned HTTP 307 Temporary Redirect."),
+    ("/docs", "The OpenAPI response is not valid JSON."),
+    ("/health", "Expected an OpenAPI 3.0 or 3.1 document."),
+    ("/slow", "OpenAPI request timed out."),
+])
+def test_scan_distinguishes_discovery_failures(demo_url, path, diagnostic):
+    result = run_cli("scan", "--url", f"{demo_url}{path}", "--timeout", "1")
+    assert result.returncode == 1
+    assert not result.stdout
+    assert result.stderr == diagnostic + "\n"
+
+
+def test_check_explains_http_status_by_default(demo_url):
+    result = run_cli("check", "--url", f"{demo_url}/missing")
+    assert result.returncode == 1
+    assert result.stdout == "HTTP 404 Not Found\n"

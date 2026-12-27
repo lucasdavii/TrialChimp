@@ -278,7 +278,10 @@ def test_cleanup_attempts_later_resources_after_docker_transport_failure():
 
 @pytest.mark.parametrize(
     ("origin", "message"),
-    [("proxy", "Demo proxy returned HTTP 504."), (None, "HTTP 504 from an undetermined origin.")],
+    [
+        ("proxy", "Demo proxy returned HTTP 504 Gateway Timeout."),
+        (None, "HTTP 504 Gateway Timeout from an undetermined origin."),
+    ],
 )
 def test_cli_docker_check_distinguishes_proxy_and_undetermined_errors(monkeypatch, capsys, origin, message):
     monkeypatch.setattr(cli, "get_status_and_origin", lambda url, timeout: (504, origin))
@@ -317,17 +320,40 @@ def raw_request(url, request):
 
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
-def test_docker_cli_check_and_cleanup():
+@pytest.mark.parametrize(("command", "expected"), [("check", "HTTP 200"), ("scan", 'GET "/health"')])
+def test_docker_cli_check_and_cleanup(command, expected):
     with closing(environment.local_client(timeout=5)) as client:
         before = resources(client)
         result = subprocess.run(
-            [sys.executable, "-m", "trialchimp", "check", "--project", str(DEMO)],
+            [sys.executable, "-m", "trialchimp", command, "--compact", "--project", str(DEMO)],
             check=False, capture_output=True, text=True, cwd=ROOT, timeout=45,
         )
         assert resources(client) == before
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "HTTP 200\n"
+    if command == "check":
+        assert result.stdout == expected + "\n"
+    else:
+        assert expected in result.stdout.splitlines()
+        assert '  path "item_id" (required)' in result.stdout.splitlines()
     assert result.stderr == ""
+
+
+@DOCKER_E2E
+@pytest.mark.usefixtures("docker_e2e_prerequisites")
+def test_docker_scan_cleans_up_after_document_error(monkeypatch, capsys):
+    fetch = cli.fetch_openapi
+
+    async def fetch_missing_document(url, timeout, *, proxied):
+        assert proxied and url.path == "/openapi.json"
+        return await fetch(url.copy_with(path="/missing"), timeout, proxied=proxied)
+
+    monkeypatch.setattr(cli, "fetch_openapi", fetch_missing_document)
+    args = SimpleNamespace(command="scan", project=DEMO, timeout=30)
+    with closing(environment.local_client(timeout=5)) as client:
+        before = resources(client)
+        assert cli.run_docker_command(args) == 1
+        assert resources(client) == before
+    assert capsys.readouterr() == ("", "OpenAPI request returned HTTP 404 Not Found.\n")
 
 
 @DOCKER_E2E

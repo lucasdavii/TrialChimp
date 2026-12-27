@@ -10,10 +10,11 @@ endpoints e análise de confiabilidade.
 
 ## Estado do Desenvolvimento
 
-v0.1.0 — Prova de conceito em desenvolvimento
+v0.1.0 — Prova de conceito experimental
 
-O TrialChimp é um projeto de portfólio em desenvolvimento. A entrega
-v0.1 está incompleta. O projeto ainda não adota uma licença de código
+O TrialChimp é um projeto de portfólio em desenvolvimento. O proprietário
+aprovou funcionalmente a v0.1.0 no ambiente testado com Windows e Docker Desktop.
+O projeto ainda não adota uma licença de código
 aberto. Componentes de terceiros mantêm suas próprias condições.
 Consulte [Componentes de terceiros](THIRD_PARTY.md).
 
@@ -27,7 +28,7 @@ Funcionalidades implementadas:
 - Testes unitários e de integração da CLI.
 - Instalação editável e dependências de desenvolvimento.
 
-O comando `scan` ainda simula a descoberta. O fluxo Docker executa a
+O comando `scan` descobre operações via OpenAPI. O fluxo Docker executa a
 demonstração em rede interna isolada e publica um proxy reverso dedicado
 em loopback.
 
@@ -73,11 +74,31 @@ Consultar a versão instalada:
 python -m trialchimp --version
 ```
 
-Simular a descoberta de endpoints.
+Execute `python -m trialchimp` para ver a orientação inicial ou
+`python -m trialchimp --help` para consultar os comandos e o link da documentação.
+
+Descobrir endpoints pela URL exata do documento.
 
 ```bash
-python -m trialchimp scan --url http://localhost:8000
+python -m trialchimp scan --url http://127.0.0.1:8000/openapi.json
+python -m trialchimp scan --compact --url http://127.0.0.1:8000/openapi.json
 ```
+
+Após construir as duas imagens Docker, use
+`python -m trialchimp scan --project examples/demo_api` para descobrir a
+demonstração pelo ambiente controlado. A saída ordena métodos, caminhos e
+parâmetros, com localização e obrigatoriedade. A descoberta lê OpenAPI
+3.0 ou 3.1 em JSON e não chama os endpoints listados. Aceita referências
+locais de parâmetros e rejeita referências em Path Items ou referências
+externas necessárias à descoberta. O limite é de 2 MiB tanto para os
+dados recebidos quanto para os dados decodificados. São aceitos dados
+sem compressão ou gzip com um único membro. O timeout de `scan` (30
+segundos por padrão) limita toda a obtenção do documento.
+
+Por padrão, `scan` e `check` usam a saída explicativa. `scan` mostra
+o total de operações, explica os rótulos dos parâmetros e exibe as
+descrições disponíveis. `check` inclui o significado padrão dos códigos
+HTTP conhecidos. Use `--compact` para obter a saída concisa anterior.
 
 Executar o comando de disponibilidade:
 
@@ -207,7 +228,7 @@ valores com as evidências de aceitação.
 
 - [x] Ambiente de demonstração com FastAPI
 - [x] Orquestração Docker da demonstração
-- [ ] Descoberta de endpoints via OpenAPI
+- [x] Descoberta de endpoints via OpenAPI
 - [ ] Motor de testes HTTP de contrato e fumaça
 - [ ] Relatórios e evidências de testes
 - [ ] Análise de confiabilidade

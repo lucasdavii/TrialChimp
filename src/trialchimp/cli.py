@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import ipaddress
 import re
 import signal
@@ -11,10 +12,18 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from trialchimp.http_client import get_status, get_status_and_origin
+from trialchimp.http_client import (
+    DocumentFetchError,
+    fetch_openapi,
+    get_status,
+    get_status_and_origin,
+)
+from trialchimp.openapi import OpenAPIError, discover
+from trialchimp.presentation import discovery_lines, http_status
 
 TIMEOUT_ERROR = "timeout must be a positive integer"
 URL_ERROR = "expected a valid HTTP or HTTPS URL with a host and without credentials"
+DOCUMENTATION_URL = "https://github.com/lucasdavii/TrialChimp"
 
 
 class SafeArgumentParser(argparse.ArgumentParser):
@@ -88,22 +97,41 @@ def positive_timeout(value: str) -> int:
     return timeout
 
 
-def scan(args: argparse.Namespace) -> int:
-    print("Starting API discovery...")
-    print("Endpoint discovery is simulated.")
-    print(f"Timeout: {args.timeout}s")
+def scan(args: argparse.Namespace, *, proxied: bool = False) -> int:
+    compact = getattr(args, "compact", False)
+    try:
+        body = asyncio.run(fetch_openapi(args.url, args.timeout, proxied=proxied))
+        operations = discover(body)
+    except (DocumentFetchError, OpenAPIError) as error:
+        message = str(error)
+        if isinstance(error, DocumentFetchError) and error.status is not None:
+            message = message.replace(
+                f"HTTP {error.status}", http_status(error.status, compact=compact), 1,
+            )
+        print(message, file=sys.stderr)
+        return 1
+    except (TimeoutError, httpx.TimeoutException):
+        print("OpenAPI request timed out.", file=sys.stderr)
+        return 1
+    except (httpx.RequestError, OverflowError):
+        print("OpenAPI request failed.", file=sys.stderr)
+        return 1
+
+    for line in discovery_lines(operations, compact=compact):
+        print(line)
     return 0
 
 
 def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
+    compact = getattr(args, "compact", False)
     try:
         if proxied:
             status, origin = get_status_and_origin(args.url, args.timeout)
             if origin == "proxy":
-                print(f"Demo proxy returned HTTP {status}.", file=sys.stderr)
+                print(f"Demo proxy returned {http_status(status, compact=compact)}.", file=sys.stderr)
                 return 1
             if origin != "api":
-                print(f"HTTP {status} from an undetermined origin.", file=sys.stderr)
+                print(f"{http_status(status, compact=compact)} from an undetermined origin.", file=sys.stderr)
                 return 1
         else:
             status = get_status(args.url, args.timeout)
@@ -117,7 +145,7 @@ def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
         print("HTTP request failed.", file=sys.stderr)
         return 1
 
-    print(f"HTTP {status}")
+    print(http_status(status, compact=compact))
     return 0 if 200 <= status < 300 else 1
 
 
@@ -160,6 +188,9 @@ def run_docker_command(args: argparse.Namespace) -> int:
             print(f"Built trusted demo images: {build_demo(args.project)}")
             return 0
         with docker_interrupts(), run_demo(args.project) as url:
+            if args.command == "scan":
+                args.url = url.copy_with(path="/openapi.json")
+                return scan(args, proxied=True)
             args.url = url
             return check(args, proxied=True)
     except (DockerEnvironmentError, DockerException, RequestException, StoreError, KeyboardInterrupt) as error:
@@ -195,6 +226,12 @@ def check_target(args: argparse.Namespace) -> int:
     return check(args)
 
 
+def scan_target(args: argparse.Namespace) -> int:
+    if args.project is not None:
+        return run_docker_command(args)
+    return scan(args)
+
+
 def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--timeout",
@@ -205,22 +242,38 @@ def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def main() -> int:
+    package_version = version("trialchimp")
+    if len(sys.argv) == 1:
+        print(
+            f"TrialChimp v{package_version}\n"
+            "API Testing & Reliability Toolkit\n\n"
+            "New to TrialChimp?\n"
+            "Read the README or use --help to get started.\n\n"
+            f"Documentation:\n{DOCUMENTATION_URL}",
+            file=sys.stderr,
+        )
+        return 2
+
     parser = SafeArgumentParser(
         prog="trialchimp",
         description="TrialChimp: API testing and reliability toolkit",
+        epilog=f"Documentation: {DOCUMENTATION_URL}",
     )
     parser.add_argument(
         "--version",
         action="version",
-        version=f"TrialChimp {version('trialchimp')}",
+        version=f"TrialChimp {package_version}",
         help="Show the current version",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    scan_parser = subparsers.add_parser("scan", help="Simulate API endpoint discovery")
-    scan_parser.set_defaults(func=scan)
-    scan_parser.add_argument("--url", type=http_url, required=True, help="Target API URL")
+    scan_parser = subparsers.add_parser("scan", help="Discover API endpoints from OpenAPI")
+    scan_parser.set_defaults(func=scan_target)
+    scan_target_group = scan_parser.add_mutually_exclusive_group(required=True)
+    scan_target_group.add_argument("--url", type=http_url, help="Exact OpenAPI JSON document URL")
+    scan_target_group.add_argument("--project", type=Path, help="Trusted local demo directory")
     add_timeout_argument(scan_parser)
+    scan_parser.add_argument("--compact", action="store_true", help="Use concise output")
 
     check_parser = subparsers.add_parser("check", help="Check API availability")
     check_parser.set_defaults(func=check_target)
@@ -228,6 +281,7 @@ def main() -> int:
     target.add_argument("--url", type=http_url, help="Target API URL")
     target.add_argument("--project", type=Path, help="Trusted local demo directory")
     add_timeout_argument(check_parser)
+    check_parser.add_argument("--compact", action="store_true", help="Use concise output")
 
     build_parser = subparsers.add_parser("build-demo", help="Build the trusted demo image")
     build_parser.set_defaults(func=run_docker_command)

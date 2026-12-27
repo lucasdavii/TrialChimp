@@ -10,10 +10,11 @@ reliability analysis.
 
 ## Development Status
 
-v0.1.0 — Proof of Concept in development
+v0.1.0 — Experimental proof of concept
 
-TrialChimp is a portfolio project in active development. The v0.1
-milestone is incomplete. The project has not adopted an open-source
+TrialChimp is a portfolio project in active development. The owner approved
+v0.1.0 functionality in the tested Windows and Docker Desktop environment.
+The project has not adopted an open-source
 license. Third-party components retain their own terms.
 See [Third-party components](THIRD_PARTY.md).
 
@@ -27,7 +28,7 @@ Currently implemented:
 - Unit and CLI integration tests.
 - Editable installation and development dependencies.
 
-`scan` still simulates discovery. The Docker workflow runs the demo on an
+`scan` discovers operations from OpenAPI. The Docker workflow runs the demo on an
 isolated internal network and publishes a dedicated reverse proxy on loopback.
 
 ## Requirements
@@ -72,11 +73,30 @@ Display the installed version:
 python -m trialchimp --version
 ```
 
-Simulate endpoint discovery:
+Run `python -m trialchimp` for first-run guidance or use
+`python -m trialchimp --help` for commands and the documentation link.
+
+Discover endpoints using the exact document URL:
 
 ```bash
-python -m trialchimp scan --url http://localhost:8000
+python -m trialchimp scan --url http://127.0.0.1:8000/openapi.json
+python -m trialchimp scan --compact --url http://127.0.0.1:8000/openapi.json
 ```
+
+After building both Docker images, use
+`python -m trialchimp scan --project examples/demo_api` to discover the
+demo through the controlled environment. The output lists sorted methods,
+paths and parameters, including location and whether each is required.
+Discovery reads JSON OpenAPI 3.0 or 3.1 and never calls the listed endpoints.
+It resolves local parameter references and rejects Path Item references
+or external references needed for discovery. The response limit is 2 MiB
+for both wire and decoded data. Identity and single-member gzip are
+supported. The scan timeout (30 seconds by default) bounds the entire fetch.
+
+Both `scan` and `check` use explanatory output by default. `scan` shows
+the operation count, explains parameter labels and displays available
+operation descriptions. `check` adds the standard meaning of known HTTP
+status codes. Use `--compact` for the previous concise output.
 
 Run the availability command:
 
@@ -201,7 +221,7 @@ the image IDs and installed API versions. Keep them with the acceptance evidence
 
 - [x] FastAPI demonstration environment
 - [x] Docker orchestration for the demonstration
-- [ ] OpenAPI endpoint discovery
+- [x] OpenAPI endpoint discovery
 - [ ] HTTP contract and smoke testing engine
 - [ ] Test reports and evidence
 - [ ] Reliability analysis
