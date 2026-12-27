@@ -10,20 +10,26 @@ endpoints e análise de confiabilidade.
 
 ## Estado do Desenvolvimento
 
-Etapa de fundação — v0.1.0
+v0.1.0 — Prova de conceito em desenvolvimento
+
+O TrialChimp é um projeto de portfólio em desenvolvimento. A entrega
+v0.1 está incompleta. O projeto ainda não adota uma licença de código
+aberto. Componentes de terceiros mantêm suas próprias condições.
+Consulte [Componentes de terceiros](THIRD_PARTY.md).
 
 Funcionalidades implementadas:
 
 - Interface de linha de comando (CLI) em Python.
 - Arquitetura de subcomandos.
-- Processamento de argumentos e validação de tipos.
+- Validação de URLs HTTP(S) e de timeout inteiro positivo.
 - Consulta da versão instalada.
+- Verificação de disponibilidade HTTP com HTTPX e API FastAPI local de demonstração.
 - Testes unitários e de integração da CLI.
 - Instalação editável e dependências de desenvolvimento.
 
-Os comandos de descoberta e disponibilidade atualmente
-simulam o comportamento da CLI. Requisições HTTP reais
-e integração com Docker estão previstas para etapas futuras.
+O comando `scan` ainda simula a descoberta. O fluxo Docker executa a
+demonstração em rede interna isolada e publica um proxy reverso dedicado
+em loopback.
 
 ## Requisitos
 
@@ -37,6 +43,21 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 ```
+
+Instale separadamente as dependências da demonstração para executar o
+exemplo ou os testes de integração.
+
+```bash
+python -m pip install -r examples/demo_api/requirements.txt
+```
+
+Inicie a API de demonstração em outro terminal, a partir da raiz do repositório.
+
+```bash
+python -m uvicorn --app-dir examples/demo_api app:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+A API expõe `GET /health` e `GET /items/42?include_details=true`.
 
 ## Utilização da CLI
 
@@ -52,7 +73,7 @@ Consultar a versão instalada:
 python -m trialchimp --version
 ```
 
-Executar o comando de descoberta:
+Simular a descoberta de endpoints.
 
 ```bash
 python -m trialchimp scan --url http://localhost:8000
@@ -61,8 +82,89 @@ python -m trialchimp scan --url http://localhost:8000
 Executar o comando de disponibilidade:
 
 ```bash
-python -m trialchimp check --url http://localhost:8000 --timeout 30
+python -m trialchimp check --url http://127.0.0.1:8000/health --timeout 30
 ```
+
+O `check` envia um GET e exibe o status HTTP. Ele verifica certificados
+HTTPS, faz conexão direta sem usar proxies do ambiente e não segue
+redirecionamentos. O timeout é um inteiro positivo em segundos, tem
+padrão de 30 e se aplica por operação HTTPX. A verificação termina após
+receber os cabeçalhos. Ela não valida o corpo completo nem regras de negócio.
+Informe uma URL HTTP ou HTTPS absoluta e sem credenciais embutidas. A CLI
+não exibe a URL nem o corpo da resposta.
+
+| Código de saída | Resultado |
+|---|---|
+| `0` | HTTP 2xx |
+| `1` | Outro status HTTP ou falha na requisição, incluindo falha de conexão ou timeout |
+| `2` | Argumentos inválidos ou ausentes |
+
+### Demonstração em Docker
+
+Instale o extra Docker e use um Docker Engine Linux local **28.0.0 ou
+superior**, com cgroup v2 e seccomp padrão. O Engine precisa informar uma
+versão estável. No Windows, o TrialChimp usa o endpoint Linux local do
+Docker Desktop. A aceitação foi validada no Windows x86-64 com Docker
+Desktop e Engine 29.10.2. Outras plataformas ficam fora do ambiente validado.
+
+O HAProxy permanece fixado na versão 3.2.29 enquanto a imagem oficial
+corrigida estiver indisponível. Este fluxo destina-se à demonstração local.
+
+```bash
+python -m pip install -e ".[dev,docker]"
+python -m trialchimp build-demo --project examples/demo_api
+python -m trialchimp check --project examples/demo_api
+```
+
+O `build-demo` constrói as imagens da demonstração e do HAProxy com bases
+fixadas por digest. A imagem da API instala somente as wheels fixadas por
+versão e hash em `examples/demo_api/requirements.lock`. O `requirements.txt`
+mantém as faixas de dependências para rodar a demonstração localmente.
+O `check --project` usa as imagens locais e aceita
+apenas os arquivos conhecidos da demonstração. A API se conecta somente à
+rede interna isolada da sessão. O HAProxy se conecta a essa rede e a uma
+rede de entrada separada. O Engine publica apenas uma porta dinâmica do
+HAProxy, vinculada a `127.0.0.1`.
+
+O HAProxy escuta na interface de entrada e encaminha para o endereço fixo
+da API naquela sessão. Preserva status da aplicação, método, caminho em
+formato de origem, query, corpo e cabeçalhos de ponta a ponta. Rejeita
+CONNECT, Upgrade e destinos em formato absoluto, trata cabeçalhos
+hop-by-hop e reserva `X-TrialChimp-Origin` para distinguir respostas
+da API das geradas pelo proxy. Um marcador ausente ou inválido indica
+origem indeterminada. O enquadramento HTTP e os cabeçalhos de conexão
+podem mudar no encaminhamento. A API vê o proxy como o par da conexão.
+Esse fluxo não serve para testar o IP do cliente ou a persistência da conexão.
+Não segue redirecionamentos nem repete
+requisições, e encerra as conexões nos dois lados após cada resposta. O proxy
+usa 1 segundo para conectar e 5 segundos de
+inatividade na espera pelo servidor, aceita até 32 conexões simultâneas
+e mantém o log de acesso desabilitado.
+
+A CLI verifica as proteções em execução e espera um HTTP 200 da API em
+até 15 segundos a partir do início do contêiner da API. Cada sondagem é
+cancelada após no máximo 1 segundo, limitado ao tempo restante da janela.
+Esse prazo é independente do timeout por operação HTTPX do `check`.
+Cada contêiner tem um watchdog de 120 segundos a partir do próprio início. O proxy
+conserva a rota de entrada necessária à publicação Docker. O
+encaminhamento IP fica desabilitado no namespace do proxy, que não oferece
+um listener na rede isolada da API. Cada execução remove apenas seus
+contêineres e redes e mantém as imagens construídas. O encerramento
+abrupto do processo ou do Engine pode deixar
+contêineres parados e redes. Localize-os com
+`docker ps -a --filter label=org.trialchimp.demo.run` e
+`docker network ls --filter label=org.trialchimp.demo.run`. Confirme o
+rótulo e o encerramento da sessão antes de remover os contêineres e
+depois as redes dessa sessão pelos IDs.
+
+A construção usa a configuração de credenciais existente do Docker. No
+Windows, o TrialChimp procura `docker-credential-desktop.exe` no `PATH`
+do terminal e, se necessário, nos diretórios padrão de instalação do
+Docker Desktop. O diretório encontrado é adicionado apenas ao processo
+da construção. Se o helper configurado continuar indisponível, execute
+novamente em um terminal onde sua conta Docker tenha acesso a ele.
+
+O fluxo direto com `check --url` continua disponível e não usa Docker.
 
 ## Testes
 
@@ -70,21 +172,49 @@ python -m trialchimp check --url http://localhost:8000 --timeout 30
 python -m pytest -v
 ```
 
-A suíte inclui testes unitários, testes de integração da CLI,
-cenários parametrizados e validação de argumentos inválidos.
+Os testes unitários usam transporte HTTP controlado. Os testes de integração
+iniciam serviços locais em loopback e dispensam serviços externos.
+Para incluir os testes de aceitação Docker, construa primeiro as duas
+imagens e defina `TRIALCHIMP_DOCKER_E2E=1` no processo do Pytest. Uma
+execução explicitamente habilitada falha se os pré-requisitos estiverem ausentes.
+O controle de isolamento do host usa `host.docker.internal` do Docker
+Desktop. O host de testes precisa de um IPv4 fora do loopback para
+verificar que a porta publicada está inacessível por esse endereço.
+
+### Atualização das imagens de aceitação
+
+Resolva o `requirements.txt` em um ambiente limpo Linux com CPython 3.13
+compatível com a base fixada. Na pasta da demonstração, use
+`python -m pip install --dry-run --ignore-installed --only-binary=:all: --report resolved.json -r requirements.txt`
+para revisar as versões resolvidas e os hashes das wheels. Atualize o lock
+com versões exatas e hashes verificados para as arquiteturas pretendidas.
+Para atualizar as bases, verifique a versão e o digest publicados de cada
+imagem oficial antes de editar o Dockerfile correspondente.
+
+Quando os arquivos da demonstração mudarem, execute a partir da raiz do
+repositório e atualize `DEMO_DIGEST` com o digest revisado. O contexto
+do proxy tem seu digest calculado automaticamente.
+
+```bash
+python -c "from pathlib import Path; from trialchimp.docker_environment import DEMO_FILES, build_context; context, digest = build_context(Path('examples/demo_api'), DEMO_FILES); context.close(); print(digest)"
+```
+
+Reconstrua as duas imagens e execute a aceitação Docker. A saída da suíte
+registra os IDs das imagens e as versões instaladas na API. Guarde os
+valores com as evidências de aceitação.
 
 ## Roadmap
 
-- [ ] Ambiente de demonstração com FastAPI
-- [ ] Orquestração com Docker
+- [x] Ambiente de demonstração com FastAPI
+- [x] Orquestração Docker da demonstração
 - [ ] Descoberta de endpoints via OpenAPI
-- [ ] Testes HTTP automatizados
+- [ ] Motor de testes HTTP de contrato e fumaça
 - [ ] Relatórios e evidências de testes
 - [ ] Análise de confiabilidade
 
 ## Tecnologias
 
-Python · Argparse · Pytest · Setuptools · Git
+Python · Argparse · HTTPX · FastAPI · Uvicorn · Pytest · Setuptools · Git
 
 ---
 

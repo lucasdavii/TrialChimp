@@ -1,88 +1,237 @@
 import argparse
+import ipaddress
+import re
+import signal
+import sys
+from contextlib import contextmanager
 from importlib.metadata import version
+from pathlib import Path
+from typing import Never
+from urllib.parse import urlsplit
+
+import httpx
+
+from trialchimp.http_client import get_status, get_status_and_origin
+
+TIMEOUT_ERROR = "timeout must be a positive integer"
+URL_ERROR = "expected a valid HTTP or HTTPS URL with a host and without credentials"
 
 
-# Simula a descoberta de endpoints da API.
-def scan(args):
+class SafeArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> Never:
+        # O argparse pode incluir valores brutos nas mensagens de erro.
+        safe_messages = {
+            f"argument --url: {URL_ERROR}",
+            f"argument --timeout: {TIMEOUT_ERROR}",
+            "one of the arguments --url --project is required",
+            "the following arguments are required: command",
+            "the following arguments are required: --url",
+            "the following arguments are required: --project",
+            "argument --url: not allowed with argument --project",
+            "argument --project: not allowed with argument --url",
+            *(f"argument {option}: expected one argument" for option in ("--url", "--timeout", "--project")),
+        }
+        if message in safe_messages:
+            safe_message = message
+        elif message.startswith("unrecognized arguments:"):
+            safe_message = "unrecognized or extra arguments"
+        elif message.startswith("argument command: invalid choice:"):
+            safe_message = "invalid command. Choose scan, check or build-demo."
+        else:
+            safe_message = "invalid arguments. See --help."
+        super().error(safe_message)
+
+
+def http_url(value: str) -> httpx.URL:
+    error = argparse.ArgumentTypeError(URL_ERROR)
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise error
+    if re.search(r'%(?![0-9a-fA-F]{2})|[\\<>"{}|`^]', value):
+        raise error
+
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+        url = httpx.URL(value)
+        if parts.netloc.startswith("["):
+            if not re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", parts.netloc):
+                raise error
+            ipaddress.IPv6Address(parts.hostname)
+    except (ValueError, httpx.InvalidURL):
+        raise error from None
+
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or "@" in parts.netloc
+        or "%" in parts.netloc
+        or parts.netloc.endswith(":")
+        or port == 0
+    ):
+        raise error
+
+    if not parts.netloc.startswith("["):
+        labels = url.raw_host.decode("ascii").removesuffix(".").split(".")
+        label_pattern = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+        if not all(re.fullmatch(label_pattern, label) for label in labels):
+            raise error
+    return url
+
+
+def positive_timeout(value: str) -> int:
+    try:
+        timeout = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(TIMEOUT_ERROR) from None
+    if timeout <= 0:
+        raise argparse.ArgumentTypeError(TIMEOUT_ERROR)
+    return timeout
+
+
+def scan(args: argparse.Namespace) -> int:
     print("Starting API discovery...")
-    print(f"Target: {args.url}")
+    print("Endpoint discovery is simulated.")
     print(f"Timeout: {args.timeout}s")
+    return 0
 
 
-# Simula a verificação de disponibilidade da API.
-def check(args):
-    print("Starting API availability check...")
-    print(f"Target: {args.url}")
-    print(f"Timeout: {args.timeout}s")
+def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
+    try:
+        if proxied:
+            status, origin = get_status_and_origin(args.url, args.timeout)
+            if origin == "proxy":
+                print(f"Demo proxy returned HTTP {status}.", file=sys.stderr)
+                return 1
+            if origin != "api":
+                print(f"HTTP {status} from an undetermined origin.", file=sys.stderr)
+                return 1
+        else:
+            status = get_status(args.url, args.timeout)
+    except httpx.TimeoutException:
+        print("Request timed out.", file=sys.stderr)
+        return 1
+    except httpx.NetworkError:
+        print("Connection to the demo proxy failed." if proxied else "Connection failed.", file=sys.stderr)
+        return 1
+    except (httpx.RequestError, OverflowError):
+        print("HTTP request failed.", file=sys.stderr)
+        return 1
+
+    print(f"HTTP {status}")
+    return 0 if 200 <= status < 300 else 1
 
 
-# Centraliza os argumentos compartilhados entre os subcomandos.
-# Evita duplicação de código, aplicando o princípio DRY.
-def add_common_arguments(parser):
-    # URL obrigatória da API que será analisada.
-    parser.add_argument(
-        "--url",
-        type=str,
-        required=True,
-        help="Target API URL",
-    )
+@contextmanager
+def docker_interrupts():
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
 
-    # Tempo limite opcional, com valor padrão de 30 segundos.
+    signals = [signal.SIGTERM]
+    if hasattr(signal, "SIGBREAK"):
+        signals.append(signal.SIGBREAK)
+    previous = {}
+    try:
+        for signum in signals:
+            previous[signum] = signal.signal(signum, interrupt)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def run_docker_command(args: argparse.Namespace) -> int:
+    try:
+        from docker.credentials.errors import StoreError
+        from docker.errors import BuildError, DockerException
+        from requests.exceptions import RequestException
+
+        from trialchimp.docker_environment import (
+            DockerEnvironmentError,
+            DockerSessionError,
+            build_demo,
+            run_demo,
+        )
+    except ModuleNotFoundError:
+        print("Install the TrialChimp docker extra to use Docker.", file=sys.stderr)
+        return 1
+
+    try:
+        if args.command == "build-demo":
+            print(f"Built trusted demo images: {build_demo(args.project)}")
+            return 0
+        with docker_interrupts(), run_demo(args.project) as url:
+            args.url = url
+            return check(args, proxied=True)
+    except (DockerEnvironmentError, DockerException, RequestException, StoreError, KeyboardInterrupt) as error:
+        failure = error.primary if isinstance(error, DockerSessionError) else error
+        code = 1
+        cause: BaseException | None = failure
+        while cause is not None and not isinstance(cause, StoreError):
+            cause = cause.__cause__
+        if isinstance(failure, DockerEnvironmentError):
+            message = str(failure)
+        elif isinstance(failure, KeyboardInterrupt):
+            message = "Docker operation interrupted."
+            code = 130
+        elif cause is not None:
+            message = (
+                "Docker could not access its configured credential helper. "
+                "Check that the helper is installed, accessible to your account and available "
+                "in this terminal's PATH (docker-credential-desktop.exe on Docker Desktop)."
+            )
+        elif isinstance(failure, BuildError):
+            message = "Docker image build failed. Check registry access and the local Linux Engine."
+        else:
+            message = "Docker operation failed. Check the local Linux Engine and trusted image."
+        print(message, file=sys.stderr)
+        if isinstance(error, DockerSessionError):
+            print(error.cleanup_failure, file=sys.stderr)
+        return code
+
+
+def check_target(args: argparse.Namespace) -> int:
+    if args.project is not None:
+        return run_docker_command(args)
+    return check(args)
+
+
+def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--timeout",
-        type=int,
-        required=False,
+        type=positive_timeout,
         default=30,
-        help="Request timeout in seconds",
+        help="HTTP timeout in seconds (default: 30)",
     )
 
 
-# Configura a interface de comandos e direciona a execução.
-def main():
-    # Cria o interpretador principal de argumentos.
-    parser = argparse.ArgumentParser(
+def main() -> int:
+    parser = SafeArgumentParser(
         prog="trialchimp",
         description="TrialChimp: API testing and reliability toolkit",
     )
-
-    # Consulta a versão registrada nos metadados do pacote instalado.
-    # Evita duplicar a versão definida no pyproject.toml.
     parser.add_argument(
         "--version",
         action="version",
         version=f"TrialChimp {version('trialchimp')}",
         help="Show the current version",
     )
+    subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # Cria o gerenciador de subcomandos.
-    # O subcomando escolhido será armazenado em args.command.
-    subparsers = parser.add_subparsers(
-        dest="command",
-        required=True,
-    )
-
-    # Configura o subcomando de descoberta de endpoints.
-    scan_parser = subparsers.add_parser(
-        "scan",
-        help="Discover API endpoints",
-    )
-
-    # Associa a referência da função scan ao subcomando.
+    scan_parser = subparsers.add_parser("scan", help="Simulate API endpoint discovery")
     scan_parser.set_defaults(func=scan)
-    add_common_arguments(scan_parser)
+    scan_parser.add_argument("--url", type=http_url, required=True, help="Target API URL")
+    add_timeout_argument(scan_parser)
 
-    # Configura o subcomando de verificação de disponibilidade.
-    check_parser = subparsers.add_parser(
-        "check",
-        help="Check API availability",
-    )
+    check_parser = subparsers.add_parser("check", help="Check API availability")
+    check_parser.set_defaults(func=check_target)
+    target = check_parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--url", type=http_url, help="Target API URL")
+    target.add_argument("--project", type=Path, help="Trusted local demo directory")
+    add_timeout_argument(check_parser)
 
-    # Associa a referência da função check ao subcomando.
-    check_parser.set_defaults(func=check)
-    add_common_arguments(check_parser)
+    build_parser = subparsers.add_parser("build-demo", help="Build the trusted demo image")
+    build_parser.set_defaults(func=run_docker_command)
+    build_parser.add_argument("--project", type=Path, required=True, help="Trusted local demo directory")
 
-    # Interpreta e valida os argumentos recebidos pelo terminal.
     args = parser.parse_args()
-
-    # Executa a função associada ao subcomando escolhido.
-    args.func(args)
+    return args.func(args)

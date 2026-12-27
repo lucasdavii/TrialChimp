@@ -10,20 +10,25 @@ reliability analysis.
 
 ## Development Status
 
-Foundation stage — v0.1.0
+v0.1.0 — Proof of Concept in development
+
+TrialChimp is a portfolio project in active development. The v0.1
+milestone is incomplete. The project has not adopted an open-source
+license. Third-party components retain their own terms.
+See [Third-party components](THIRD_PARTY.md).
 
 Currently implemented:
 
 - Python command-line interface (CLI).
 - Subcommand architecture.
-- Argument parsing and type validation.
+- HTTP(S) URL and positive integer timeout validation.
 - Package version reporting.
+- HTTP availability checks with HTTPX and a local FastAPI demonstration API.
 - Unit and CLI integration tests.
 - Editable installation and development dependencies.
 
-The discovery and availability commands currently simulate
-CLI behavior. Actual HTTP requests and Docker integration
-are planned for future development.
+`scan` still simulates discovery. The Docker workflow runs the demo on an
+isolated internal network and publishes a dedicated reverse proxy on loopback.
 
 ## Requirements
 
@@ -37,6 +42,21 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 ```
+
+Install the demonstration dependencies separately to run the example or the
+integration tests:
+
+```bash
+python -m pip install -r examples/demo_api/requirements.txt
+```
+
+Start the demonstration API in a separate terminal from the repository root:
+
+```bash
+python -m uvicorn --app-dir examples/demo_api app:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+The API exposes `GET /health` and `GET /items/42?include_details=true`.
 
 ## CLI Usage
 
@@ -52,7 +72,7 @@ Display the installed version:
 python -m trialchimp --version
 ```
 
-Run the discovery command:
+Simulate endpoint discovery:
 
 ```bash
 python -m trialchimp scan --url http://localhost:8000
@@ -61,8 +81,86 @@ python -m trialchimp scan --url http://localhost:8000
 Run the availability command:
 
 ```bash
-python -m trialchimp check --url http://localhost:8000 --timeout 30
+python -m trialchimp check --url http://127.0.0.1:8000/health --timeout 30
 ```
+
+`check` sends one GET and prints the HTTP status. It verifies HTTPS
+certificates, connects directly without environment proxies, and does not
+follow redirects. The timeout is a positive integer in seconds, defaults to
+30, and applies per HTTPX operation. The check stops after the response
+headers. It does not validate the complete body or business rules. Supply an
+absolute HTTP or HTTPS URL without embedded credentials. The CLI does not
+print the target URL or response body.
+
+| Exit code | Result |
+|---|---|
+| `0` | HTTP 2xx |
+| `1` | Other HTTP status or request failure, including a connection failure or timeout |
+| `2` | Invalid or missing arguments |
+
+### Docker demonstration
+
+Install the Docker extra and use a local Linux Docker Engine **28.0.0 or
+newer**, with cgroup v2 and built-in seccomp. The Engine must report a
+stable version. On Windows, TrialChimp uses Docker Desktop's local Linux
+endpoint. Acceptance was tested on Windows x86-64 with Docker Desktop and
+Engine 29.10.2. Other platforms are outside the validated environment.
+
+The HAProxy pin remains at 3.2.29 while a corrected Docker Official Image
+is unavailable. This workflow is for local demonstration.
+
+```bash
+python -m pip install -e ".[dev,docker]"
+python -m trialchimp build-demo --project examples/demo_api
+python -m trialchimp check --project examples/demo_api
+```
+
+`build-demo` builds the demo and HAProxy images from pinned base digests.
+The demo image installs only the wheels pinned by version and hash in
+`examples/demo_api/requirements.lock`. The separate `requirements.txt`
+provides the dependency ranges for running the demo locally.
+`check --project` uses the local images and accepts only the known demo
+files. The API is attached only to the session's internal isolated bridge.
+HAProxy joins that bridge and a separate frontend bridge. The Engine publishes
+one dynamically assigned port, bound to `127.0.0.1`, on HAProxy only.
+
+HAProxy listens on its frontend interface and forwards to the API's fixed
+session address. It preserves the application status, method, origin-form
+path, query, body and end-to-end headers. It rejects CONNECT, Upgrade and
+absolute-form targets, handles hop-by-hop headers, and reserves
+`X-TrialChimp-Origin` to distinguish API responses from proxy responses.
+A missing or invalid marker leaves the origin undetermined.
+HTTP framing and connection headers can change when the proxy relays a message.
+The API sees the proxy's connection as the peer. The HTTP path is unsuitable
+for tests of client source addresses or connection persistence.
+It neither follows redirects nor retries requests, and closes connections
+on both sides after each response. The upstream timeouts are
+1 second to connect and 5 seconds of inactivity while waiting for the server.
+The proxy accepts at most 32 concurrent connections and emits no access log.
+
+The CLI verifies runtime restrictions and expects an API-origin HTTP 200
+within 15 seconds of starting the API container. Each readiness probe is
+cancelled after at most 1 second and is shortened to the remaining startup
+budget. This is separate from the per-operation HTTPX timeout for `check`.
+Both containers run under separate 120-second watchdogs from their own start.
+The proxy keeps the frontend route required by Docker port publishing.
+IP forwarding is disabled in the proxy namespace and it exposes no
+listener to the isolated API network.
+Each invocation removes only its own containers and networks, keeping the
+built images. An abrupt host process or Engine shutdown can leave stopped
+containers and networks. Use `docker ps -a --filter label=org.trialchimp.demo.run`
+and `docker network ls --filter label=org.trialchimp.demo.run` to locate them.
+Verify the session label and that the session ended before removing its
+containers, then its networks, by ID.
+
+The build uses Docker's existing credential configuration. On Windows,
+TrialChimp looks for `docker-credential-desktop.exe` in the terminal's
+`PATH` and, if needed, in the standard Docker Desktop installation
+directories. It adds a discovered directory to the build process only.
+If the configured helper remains unavailable, use a terminal where the
+helper is accessible to your Docker account and retry.
+
+The direct `check --url` workflow remains available and does not use Docker.
 
 ## Testing
 
@@ -70,21 +168,47 @@ python -m trialchimp check --url http://localhost:8000 --timeout 30
 python -m pytest -v
 ```
 
-The test suite includes unit tests, CLI integration tests,
-parametrized scenarios, and invalid argument validation.
+Unit tests use a controlled HTTP transport. Integration tests start local
+services on loopback and do not contact external services.
+To include the Docker acceptance tests, build both images first and set
+`TRIALCHIMP_DOCKER_E2E=1` for the pytest process. Missing Docker prerequisites
+fail an explicitly enabled run. The host isolation control uses Docker
+Desktop's `host.docker.internal` and requires a non-loopback IPv4 address
+on the test host to check that the published port is unreachable there.
+
+### Updating the acceptance images
+
+Resolve `requirements.txt` in a clean Linux CPython 3.13 environment matching
+the pinned base. From the demo directory, use
+`python -m pip install --dry-run --ignore-installed --only-binary=:all: --report resolved.json -r requirements.txt`
+to review the resolved versions and wheel hashes. Update the lock with
+exact versions and verified wheel hashes for the intended architectures.
+For base updates, verify the published version and digest of each official
+image before updating its Dockerfile.
+
+When the demo files change, run the following from the repository root and
+update `DEMO_DIGEST` with the reviewed fingerprint. The proxy build context
+is fingerprinted automatically.
+
+```bash
+python -c "from pathlib import Path; from trialchimp.docker_environment import DEMO_FILES, build_context; context, digest = build_context(Path('examples/demo_api'), DEMO_FILES); context.close(); print(digest)"
+```
+
+Rebuild both images and run the Docker acceptance suite. Its output reports
+the image IDs and installed API versions. Keep them with the acceptance evidence.
 
 ## Roadmap
 
-- [ ] FastAPI demonstration environment
-- [ ] Docker orchestration
+- [x] FastAPI demonstration environment
+- [x] Docker orchestration for the demonstration
 - [ ] OpenAPI endpoint discovery
-- [ ] Automated HTTP testing
+- [ ] HTTP contract and smoke testing engine
 - [ ] Test reports and evidence
 - [ ] Reliability analysis
 
 ## Technology Stack
 
-Python · Argparse · Pytest · Setuptools · Git
+Python · Argparse · HTTPX · FastAPI · Uvicorn · Pytest · Setuptools · Git
 
 ---
 
