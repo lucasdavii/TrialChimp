@@ -26,11 +26,9 @@ try:
     from trialchimp import docker_environment as environment
     from trialchimp.http_client import get_status_and_origin
 except ModuleNotFoundError as error:
-    if os.getenv("TRIALCHIMP_DOCKER_E2E") == "1":
-        pytest.fail('Docker E2E requires the installed "docker" extra.', pytrace=False)
     if error.name != "docker":
         raise
-    pytest.skip('Docker tests require the "docker" extra.', allow_module_level=True)
+    pytest.fail('Install the "docker" extra to collect the Docker tests.', pytrace=False)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "examples" / "demo_api"
@@ -290,6 +288,30 @@ def test_cli_docker_check_distinguishes_proxy_and_undetermined_errors(monkeypatc
     assert capsys.readouterr() == ("", message + "\n")
 
 
+@pytest.mark.parametrize(("command", "message"), [
+    ("check", "Connection to the demo proxy failed."),
+    ("scan", "OpenAPI request failed."),
+])
+@pytest.mark.parametrize("compact", [False, True])
+def test_cli_docker_proxy_connection_failure_is_sanitized(monkeypatch, capsys, command, message, compact):
+    def fail_connection(url, timeout):
+        assert timeout == 5
+        raise httpx.ConnectError(f"Failed to contact {url}")
+
+    async def fail_fetch(url, timeout, *, proxied):
+        assert proxied is True
+        fail_connection(url, timeout)
+
+    monkeypatch.setattr(cli, "get_status_and_origin", fail_connection)
+    monkeypatch.setattr(cli, "fetch_openapi", fail_fetch)
+    args = SimpleNamespace(
+        url=httpx.URL("http://127.0.0.1:8000/?token=private-value"), timeout=5, compact=compact,
+    )
+    assert getattr(cli, command)(args, proxied=True) == 1
+    hint = "" if compact else " Verify that the demo proxy is running and reachable."
+    assert capsys.readouterr() == ("", f"{message}{hint}\n")
+
+
 def resources(client):
     label = {"label": environment.RUN_LABEL}
     return (
@@ -318,6 +340,7 @@ def raw_request(url, request):
             return response.readline()
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 @pytest.mark.parametrize(("command", "expected"), [("check", "HTTP 200"), ("scan", 'GET "/health"')])
@@ -338,6 +361,7 @@ def test_docker_cli_check_and_cleanup(command, expected):
     assert result.stderr == ""
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_scan_cleans_up_after_document_error(monkeypatch, capsys):
@@ -356,6 +380,7 @@ def test_docker_scan_cleans_up_after_document_error(monkeypatch, capsys):
     assert capsys.readouterr() == ("", "OpenAPI request returned HTTP 404 Not Found.\n")
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_http_fidelity_timeout_and_unavailable_services():
@@ -435,6 +460,7 @@ def test_docker_http_fidelity_timeout_and_unavailable_services():
         assert resources(docker_client) == before
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_isolates_concurrent_sessions_and_cleans_up_on_interrupt():
@@ -504,6 +530,7 @@ for target, port, allowed in (
         assert resources(client) == before
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_watchdogs_expire_and_cleanup():
@@ -530,6 +557,7 @@ def test_docker_watchdogs_expire_and_cleanup():
         assert resources(client) == before
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_startup_timeout_cleans_up_both_services(monkeypatch):
@@ -551,6 +579,7 @@ def test_docker_startup_timeout_cleans_up_both_services(monkeypatch):
         assert resources(client) == before
 
 
+@pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_runtime_protections_and_cleanup_on_failure(monkeypatch):

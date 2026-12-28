@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.http_integration
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +59,7 @@ def run_cli(*args):
 def test_cli_version():
     result = run_cli("--version")
     assert result.returncode == 0
-    assert "TrialChimp" in result.stdout
+    assert result.stdout == f"TrialChimp {version('trialchimp')}\n"
     assert result.stderr == ""
 
 
@@ -106,25 +107,41 @@ def test_demo_item_endpoint(demo_url):
     assert response.json() == {"id": 42, "details": "Demo item"}
 
 
-def test_check_connection_failure():
+@pytest.mark.parametrize(("command", "message"), [
+    ("check", "Connection failed."),
+    ("scan", "OpenAPI request failed."),
+])
+@pytest.mark.parametrize("compact", [False, True])
+def test_connection_failure(command, message, compact):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-        result = run_cli("check", "--url", f"http://127.0.0.1:{port}", "--timeout", "5")
+        options = ["--compact"] if compact else []
+        result = run_cli(
+            command, "--url", f"http://127.0.0.1:{port}/?token=private-value", "--timeout", "5", *options,
+        )
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == "Connection failed.\n"
+    hint = "" if compact else " Verify that the server is running and reachable."
+    assert result.stderr == f"{message}{hint}\n"
 
 
-def test_check_timeout():
+@pytest.mark.parametrize(("command", "message"), [
+    ("check", "Request timed out."),
+    ("scan", "OpenAPI request timed out."),
+])
+@pytest.mark.parametrize("compact", [False, True])
+def test_timeout(command, message, compact):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         port = listener.getsockname()[1]
-        result = run_cli("check", "--url", f"http://127.0.0.1:{port}", "--timeout", "1")
+        options = ["--compact"] if compact else []
+        result = run_cli(command, "--url", f"http://127.0.0.1:{port}/?token=private-value", "--timeout", "1", *options)
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == "Request timed out.\n"
+    hint = "" if compact else " Check server responsiveness or increase --timeout."
+    assert result.stderr == f"{message}{hint}\n"
 
 
 @pytest.mark.parametrize("command", ["check", "scan"])
@@ -137,8 +154,10 @@ def test_cli_invalid_timeout(command, timeout):
 
 
 @pytest.mark.parametrize("command", ["check", "scan"])
-def test_cli_invalid_url_does_not_echo_credentials(command):
-    result = run_cli(command, "--url", "http://user:private-value@localhost/health")
+@pytest.mark.parametrize("compact", [False, True])
+def test_cli_invalid_url_does_not_echo_credentials(command, compact):
+    options = ["--compact"] if compact else []
+    result = run_cli(command, "--url", "http://user:private-value@localhost/health", *options)
     assert result.returncode == 2
     assert result.stdout == ""
     assert "expected a valid HTTP or HTTPS URL" in result.stderr
@@ -194,7 +213,7 @@ def test_scan_http_failure_is_sanitized(demo_url):
     ("/health/", "OpenAPI request returned HTTP 307 Temporary Redirect."),
     ("/docs", "The OpenAPI response is not valid JSON."),
     ("/health", "Expected an OpenAPI 3.0 or 3.1 document."),
-    ("/slow", "OpenAPI request timed out."),
+    ("/slow", "OpenAPI request timed out. Check server responsiveness or increase --timeout."),
 ])
 def test_scan_distinguishes_discovery_failures(demo_url, path, diagnostic):
     result = run_cli("scan", "--url", f"{demo_url}{path}", "--timeout", "1")

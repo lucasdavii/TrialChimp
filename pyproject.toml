@@ -1,6 +1,6 @@
 [project]
 name = "trialchimp"
-version = "0.1.0"
+version = "0.1.1"
 description = "API testing and reliability toolkit"
 requires-python = ">=3.13"
 dependencies = ["httpx>=0.28,<1"]
@@ -18,3 +18,10 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 trialchimp = ["proxy/Dockerfile", "proxy/haproxy.cfg"]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+markers = [
+    "http_integration: CLI/HTTP integration tests",
+    "docker_e2e: acceptance tests requiring a running Docker Engine and trusted images",
+]

@@ -116,7 +116,7 @@ def test_check_reports_transport_failures_without_echoing_url(
 
     monkeypatch.setattr("trialchimp.cli.get_status", controlled_get)
     args = argparse.Namespace(
-        url=httpx.URL("http://localhost/health?token=private-value"), timeout=30
+        url=httpx.URL("http://localhost/health?token=private-value"), timeout=30, compact=True,
     )
 
     assert check(args) == 1

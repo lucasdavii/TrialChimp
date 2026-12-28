@@ -38,14 +38,22 @@ isolated internal network and publishes a dedicated reverse proxy on loopback.
 
 ## Development Setup
 
+From the repository root, create and activate a virtual environment. On
+Windows PowerShell:
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
 ```
 
-Install the demonstration dependencies separately to run the example or the
-integration tests:
+On Linux, run `python -m venv .venv` and `source .venv/bin/activate`.
+Install the CLI with `python -m pip install -e .`. For development, use the
+installation and test commands in [Testing](#testing).
+
+### Local demonstration without Docker
+
+Install the demo dependencies in the same environment. This also installs
+FastAPI and Uvicorn for the HTTP integration tests.
 
 ```bash
 python -m pip install -r examples/demo_api/requirements.txt
@@ -83,6 +91,13 @@ python -m trialchimp scan --url http://127.0.0.1:8000/openapi.json
 python -m trialchimp scan --compact --url http://127.0.0.1:8000/openapi.json
 ```
 
+Example excerpt from the local demo, with exit code `0`:
+
+```text
+Discovered operations: 5
+No endpoints were executed.
+```
+
 After building both Docker images, use
 `python -m trialchimp scan --project examples/demo_api` to discover the
 demo through the controlled environment. The output lists sorted methods,
@@ -102,7 +117,12 @@ Run the availability command:
 
 ```bash
 python -m trialchimp check --url http://127.0.0.1:8000/health --timeout 30
+python -m trialchimp check --url http://127.0.0.1:8000/missing
 ```
+
+The demo returns `HTTP 200 OK` with exit code `0` for `/health` and
+`HTTP 404 Not Found` with exit code `1` for `/missing`. An unreachable server
+produces a connection diagnostic and exit code `1`.
 
 `check` sends one GET and prints the HTTP status. It verifies HTTPS
 certificates, connects directly without environment proxies, and does not
@@ -114,8 +134,8 @@ print the target URL or response body.
 
 | Exit code | Result |
 |---|---|
-| `0` | HTTP 2xx |
-| `1` | Other HTTP status or request failure, including a connection failure or timeout |
+| `0` | `check` received HTTP 2xx or `scan` completed discovery |
+| `1` | HTTP or communication failure, invalid OpenAPI document, or Docker operation failure |
 | `2` | Invalid or missing arguments |
 
 ### Docker demonstration
@@ -184,8 +204,15 @@ The direct `check --url` workflow remains available and does not use Docker.
 
 ## Testing
 
+Install Pytest and the Docker SDK to collect the development suite. The
+unit tests include mocked Docker operations and need no Docker Engine.
+
 ```bash
-python -m pytest -v
+python -m pip install -e ".[dev,docker]"
+python -m pip check
+python -m pytest -q -m "not http_integration and not docker_e2e"
+python -m pip install -r examples/demo_api/requirements.txt
+python -m pytest -q -m http_integration
 ```
 
 Unit tests use a controlled HTTP transport. Integration tests start local
@@ -195,6 +222,10 @@ To include the Docker acceptance tests, build both images first and set
 fail an explicitly enabled run. The host isolation control uses Docker
 Desktop's `host.docker.internal` and requires a non-loopback IPv4 address
 on the test host to check that the published port is unreachable there.
+Run `python -m pytest -q -m docker_e2e` with the opt-in set to select only
+Docker E2E. GitHub Actions runs unit and HTTP integration tests on Windows
+and Linux. The Docker Desktop isolation checks run separately in the local
+acceptance environment.
 
 ### Updating the acceptance images
 

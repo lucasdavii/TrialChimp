@@ -97,6 +97,11 @@ def positive_timeout(value: str) -> int:
     return timeout
 
 
+def communication_failure(message: str, hint: str, *, compact: bool) -> int:
+    print(message if compact else f"{message} {hint}", file=sys.stderr)
+    return 1
+
+
 def scan(args: argparse.Namespace, *, proxied: bool = False) -> int:
     compact = getattr(args, "compact", False)
     try:
@@ -111,8 +116,14 @@ def scan(args: argparse.Namespace, *, proxied: bool = False) -> int:
         print(message, file=sys.stderr)
         return 1
     except (TimeoutError, httpx.TimeoutException):
-        print("OpenAPI request timed out.", file=sys.stderr)
-        return 1
+        return communication_failure(
+            "OpenAPI request timed out.", "Check server responsiveness or increase --timeout.", compact=compact,
+        )
+    except httpx.NetworkError:
+        target = "demo proxy" if proxied else "server"
+        return communication_failure(
+            "OpenAPI request failed.", f"Verify that the {target} is running and reachable.", compact=compact,
+        )
     except (httpx.RequestError, OverflowError):
         print("OpenAPI request failed.", file=sys.stderr)
         return 1
@@ -136,11 +147,16 @@ def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
         else:
             status = get_status(args.url, args.timeout)
     except httpx.TimeoutException:
-        print("Request timed out.", file=sys.stderr)
-        return 1
+        return communication_failure(
+            "Request timed out.", "Check server responsiveness or increase --timeout.", compact=compact,
+        )
     except httpx.NetworkError:
-        print("Connection to the demo proxy failed." if proxied else "Connection failed.", file=sys.stderr)
-        return 1
+        return communication_failure(
+            "Connection to the demo proxy failed." if proxied else "Connection failed.",
+            "Verify that the demo proxy is running and reachable." if proxied
+            else "Verify that the server is running and reachable.",
+            compact=compact,
+        )
     except (httpx.RequestError, OverflowError):
         print("HTTP request failed.", file=sys.stderr)
         return 1
