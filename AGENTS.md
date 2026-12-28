@@ -2,7 +2,7 @@
 
 ## Identidade e escopo
 
-- O TrialChimp é um produto de engenharia de testes e confiabilidade de APIs. Preserve a especificação vigente v1.1 e o roadmap incremental.
+- O TrialChimp é um produto de engenharia de testes e confiabilidade de APIs. Preserve a especificação vigente v1.2 e o roadmap incremental.
 - Desenvolva de dentro para fora. Valide o núcleo Python independente pela CLI antes de evoluir a interface.
 - Trabalhe dentro dos requisitos da entrega. Não invente funcionalidades nem antecipe itens de versões futuras sem autorização.
 - Mantenha as alterações nos arquivos relacionados à entrega. Justifique refatorações extensas e só remova código ou documentação quando houver necessidade comprovada. Obtenha aprovação para mudanças arquiteturais significativas.

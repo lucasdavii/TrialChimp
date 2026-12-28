@@ -18,6 +18,8 @@ def http_status(status: int, *, compact: bool) -> str:
 
 
 def smoke_lines(result: SmokeResult):
+    from trialchimp.contract import MESSAGES, describe
+
     labels = {
         "passed": "Passed", "failed": "Failed", "communication_error": "Communication failure",
         "not_run": "Not run",
@@ -28,12 +30,25 @@ def smoke_lines(result: SmokeResult):
         "run_deadline": "Execution time budget reached.",
     }
     counts = Counter(case.outcome for case in result.cases)
+    if counts["inconclusive"]:
+        labels["inconclusive"] = "Inconclusive"
     for case in result.cases:
         line = f"Case {case.index} {case.method}: {labels[case.outcome]}. Expected HTTP {case.expected_status}."
         if case.observed_status is not None:
             line += f" Observed {http_status(case.observed_status, compact=False)}."
         if case.reason is not None:
-            line += f" {reasons[case.reason]}"
+            message = describe(case.reason, case.rule) if case.reason in MESSAGES else reasons[case.reason]
+            line += f" {message}"
+        if case.expected_kind is not None:
+            line += f" Expected {case.expected_kind}. Observed {case.observed_kind}."
+        if result.contract_mode:
+            if case.outcome == "passed":
+                line += " Selected response contract matched."
+            elif case.reason in reasons:
+                advice = "Check connectivity and the time budget."
+                if case.reason in ("proxy", "unknown"):
+                    advice = "Check demo readiness and the response origin."
+                line += f" [{case.reason}] Contract unverified. {advice}"
         yield line
     yield "Summary: " + ", ".join(f"{counts[outcome]} {label.lower()}" for outcome, label in labels.items()) + "."
 

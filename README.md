@@ -159,6 +159,33 @@ expires are listed as not run. The output identifies cases by position and
 omits URLs, paths, headers and bodies. After building the trusted demo images,
 you can use `--project examples/demo_api` in place of `--url`.
 
+### Response contract tests
+
+With the demo running, validate its JSON response using a local OpenAPI contract.
+
+```bash
+python -m pip install -e ".[contract]"
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --openapi examples/contracts/health.json
+```
+
+The engine compiles every selected case before starting Docker or sending requests.
+The exact status takes precedence over a range such as `2XX`, followed by `default`.
+OpenAPI 3.0 and 3.1 JSON support scalar types, objects, homogeneous arrays, required
+properties, additional properties, scalar enums, size and numeric bounds, and
+nullable types. Named component references must be local and acyclic. Only an
+entire path segment can be a parameter. Optional scalar query and header inputs
+are omitted. A required input that the command cannot supply blocks the plan.
+The target always comes from the CLI.
+
+The response must match the selected JSON media type and schema, or have an empty
+body where required. Unsupported rules such as `anyOf`, `pattern`, formats,
+response headers or authentication stop preflight (exit 2). Divergent responses
+and incomplete validations both exit 1, with separate diagnostics. Compressed
+responses are inconclusive. The document and body are each limited to 2 MiB,
+20,000 values and 64 levels. Compilation and body validation have separate
+two-second cooperative budgets. Body reading also consumes the case timeout.
+Without `--openapi`, smoke tests continue to inspect only the status.
+
 ### Docker demonstration
 
 Install the Docker extra and use a local Linux Docker Engine **28.0.0 or

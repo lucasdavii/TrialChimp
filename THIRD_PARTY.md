@@ -19,6 +19,7 @@ das faixas do ambiente local pode alterar o conjunto instalado.
 | PSF-2.0 | typing-extensions |
 | PSF, conforme metadados | pywin32. A distribuição inclui avisos por componente. |
 | MIT, para o backend de build | Setuptools |
+| MIT, para o extra `contract` | jsonschema, attrs, jsonschema-specifications, referencing, rpds-py |
 
 ## Bases Docker
 

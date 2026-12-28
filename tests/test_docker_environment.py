@@ -381,6 +381,22 @@ def test_docker_smoke_checks_api_origin_and_cleans_up():
 @pytest.mark.docker_e2e
 @DOCKER_E2E
 @pytest.mark.usefixtures("docker_e2e_prerequisites")
+def test_docker_health_contract_and_cleanup():
+    with closing(environment.local_client(timeout=5)) as client:
+        before = resources(client)
+        result = subprocess.run(
+            [sys.executable, "-m", "trialchimp", "test", "--project", str(DEMO),
+             "--openapi", "examples/contracts/health.json", "--case", "GET", "/health", "200"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+        )
+        assert resources(client) == before
+        assert result.returncode == 0, result.stderr
+        assert "Case 1 GET: Passed." in result.stdout
+
+
+@pytest.mark.docker_e2e
+@DOCKER_E2E
+@pytest.mark.usefixtures("docker_e2e_prerequisites")
 def test_docker_scan_cleans_up_after_document_error(monkeypatch, capsys):
     fetch = cli.fetch_openapi
 

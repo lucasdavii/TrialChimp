@@ -63,6 +63,21 @@ def test_cli_version():
     assert result.stderr == ""
 
 
+def test_cli_contract_against_local_demo(demo_url, tmp_path):
+    document = tmp_path / "openapi.json"
+    with httpx.Client(trust_env=False) as client:
+        document.write_bytes(client.get(demo_url + "/openapi.json").content)
+    args = ("test", "--url", demo_url, "--openapi", str(document), "--case", "GET", "/health", "200")
+    result = run_cli(*args)
+    assert result.returncode == 0, result.stderr
+    assert "Case 1 GET: Passed." in result.stdout
+    result = run_cli(*args, "--case", "GET", "/items/1", "200")
+    assert result.returncode == 2
+    assert "Case 2 [contract_feature] (anyOf)" in result.stderr
+    assert "No cases were sent." in result.stderr
+    assert result.stdout == ""
+
+
 def test_cli_without_arguments_shows_onboarding_with_existing_exit_code():
     result = run_cli()
     assert result.returncode == 2

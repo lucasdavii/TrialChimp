@@ -43,10 +43,11 @@ def _reject_constant(value):
     raise OpenAPIError("The OpenAPI response is not valid JSON.")
 
 
-def _load_document(body: bytes):
+def _load_document(body: bytes, *, parse_float=float, parse_int=int, max_separators=None):
     if len(body) > MAX_DOCUMENT_BYTES:
         raise OpenAPIError("The OpenAPI document exceeds the size limit.")
     depth = 0
+    separators = 0
     quoted = escaped = False
     for byte in body:
         if quoted:
@@ -64,10 +65,14 @@ def _load_document(body: bytes):
                 raise OpenAPIError("OpenAPI JSON exceeds the nesting limit.")
         elif byte in (93, 125):
             depth -= 1
+        elif byte == 44 and max_separators is not None:
+            separators += 1
+            if separators > max_separators:
+                raise OpenAPIError("JSON exceeds the entry limit.")
     try:
         return json.loads(
             body.decode("utf-8-sig"), object_pairs_hook=_unique_keys,
-            parse_constant=_reject_constant,
+            parse_constant=_reject_constant, parse_float=parse_float, parse_int=parse_int,
         )
     except OpenAPIError:
         raise

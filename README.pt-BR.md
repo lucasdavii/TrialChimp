@@ -160,6 +160,34 @@ orçamento aparecem como não executados. A saída identifica casos pela ordem
 e omite URLs, caminhos, cabeçalhos e corpos. Após construir as imagens da
 demo confiável, use `--project examples/demo_api` no lugar de `--url`.
 
+### Testes de contrato da resposta
+
+Com a demo em execução, valide a resposta JSON usando um contrato OpenAPI local.
+
+```bash
+python -m pip install -e ".[contract]"
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --openapi examples/contracts/health.json
+```
+
+O motor compila todos os casos selecionados antes de iniciar o Docker ou enviar requisições.
+O status exato tem precedência sobre uma faixa como `2XX`, seguida de `default`.
+O subconjunto OpenAPI JSON 3.0 e 3.1 aceita tipos escalares, objetos, arrays
+homogêneos, propriedades obrigatórias e adicionais, enumerações escalares, limites
+de tamanho e valor e tipos anuláveis. Referências a componentes nomeados devem
+ser locais e acíclicas. Um parâmetro de caminho deve ocupar um segmento inteiro.
+Parâmetros escalares opcionais de query e cabeçalho são omitidos. Um parâmetro
+obrigatório que a CLI não consegue fornecer impede a execução do plano.
+A origem vem sempre da CLI.
+
+A resposta deve corresponder ao tipo de mídia e ao esquema JSON selecionados, ou
+ter corpo vazio quando exigido. Regras incompatíveis como `anyOf`, `pattern`,
+formatos, cabeçalhos de resposta ou autenticação interrompem a preparação (código 2).
+Divergências observadas e validações inconclusivas retornam 1, com diagnósticos distintos.
+Respostas comprimidas são inconclusivas. Documento e corpo têm limites individuais
+de 2 MiB, 20 mil valores e 64 níveis. Compilação e validação do corpo têm orçamentos
+cooperativos separados de dois segundos. A leitura também consome o timeout do caso.
+Sem `--openapi`, os testes de fumaça continuam verificando somente o status.
+
 ### Demonstração em Docker
 
 Instale o extra Docker e use um Docker Engine Linux local **28.0.0 ou

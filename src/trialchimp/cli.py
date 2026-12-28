@@ -12,13 +12,14 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from trialchimp.contract import ContractError
 from trialchimp.http_client import (
     DocumentFetchError,
     fetch_openapi,
     get_status,
     get_status_and_origin,
 )
-from trialchimp.openapi import OpenAPIError, discover
+from trialchimp.openapi import MAX_DOCUMENT_BYTES, OpenAPIError, discover
 from trialchimp.presentation import discovery_lines, http_status, smoke_lines
 from trialchimp.smoke import PlanError, SmokeCase, SmokePlan, run_smoke, validate_origin
 
@@ -268,9 +269,23 @@ def smoke_target(args: argparse.Namespace) -> int:
             SmokeCase(method, path, int(status) if re.fullmatch(r"[0-9]{3}", status) else 0)
             for method, path, status in args.case
         )
-        args.plan = SmokePlan(cases, args.timeout)
+        document = None
+        if args.openapi is not None:
+            path = args.openapi
+            if str(path).startswith(("//", "\\\\")) or not path.is_file():
+                raise ContractError("contract_file")
+            with path.open("rb") as stream:
+                document = stream.read(MAX_DOCUMENT_BYTES + 1)
+        args.plan = SmokePlan(cases, args.timeout, document)
         if args.url is not None:
             validate_origin(args.url)
+    except OSError:
+        print(f"{ContractError('contract_file')} No cases were sent.", file=sys.stderr)
+        return 2
+    except ContractError as error:
+        case = " ".join(getattr(error, "__notes__", []))
+        print(f"{case} {error} No cases were sent.".lstrip(), file=sys.stderr)
+        return 2
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2
@@ -340,6 +355,7 @@ def main() -> int:
         help="GET or HEAD, an absolute path and expected HTTP status (repeat for more cases)",
     )
     add_timeout_argument(smoke_parser)
+    smoke_parser.add_argument("--openapi", type=Path, help="Validate selected cases against a local OpenAPI JSON file")
 
     build_parser = subparsers.add_parser("build-demo", help="Build the trusted demo image")
     build_parser.set_defaults(func=run_docker_command)
