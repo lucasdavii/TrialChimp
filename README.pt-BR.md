@@ -139,6 +139,27 @@ não exibe a URL nem o corpo da resposta.
 | `1` | Falha HTTP ou de comunicação, documento OpenAPI inválido ou falha na operação Docker |
 | `2` | Argumentos inválidos ou ausentes |
 
+### Testes de fumaça
+
+Com a demo local em execução, selecione o método, caminho e status esperado de cada caso:
+
+```bash
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --case HEAD /openapi.json 200
+```
+
+Use uma origem HTTP(S) autorizada, sem caminho-base, query ou credenciais.
+O comando aceita até 20 casos explícitos `GET` ou `HEAD`, com caminhos
+absolutos simples e status esperados de 200 a 599. O plano inteiro é
+validado antes de qualquer requisição. O timeout por requisição fica entre
+1 e 30 segundos e o orçamento total dos casos é de 30 segundos. A leitura
+termina nos cabeçalhos da resposta, sem redirecionamentos ou novas tentativas.
+
+O código `0` indica que todos os casos passaram, `1` indica falha na execução
+e `2` indica entrada inválida. Casos que não puderam iniciar dentro do
+orçamento aparecem como não executados. A saída identifica casos pela ordem
+e omite URLs, caminhos, cabeçalhos e corpos. Após construir as imagens da
+demo confiável, use `--project examples/demo_api` no lugar de `--url`.
+
 ### Demonstração em Docker
 
 Instale o extra Docker e use um Docker Engine Linux local **28.0.0 ou

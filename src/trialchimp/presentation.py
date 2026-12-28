@@ -1,8 +1,10 @@
 import json
 import re
+from collections import Counter
 from http import HTTPStatus
 
 from trialchimp.openapi import Operation
+from trialchimp.smoke import SmokeResult
 
 
 def http_status(status: int, *, compact: bool) -> str:
@@ -13,6 +15,27 @@ def http_status(status: int, *, compact: bool) -> str:
         return f"{label} {HTTPStatus(status).phrase}"
     except ValueError:
         return label
+
+
+def smoke_lines(result: SmokeResult):
+    labels = {
+        "passed": "Passed", "failed": "Failed", "communication_error": "Communication failure",
+        "not_run": "Not run",
+    }
+    reasons = {
+        "timeout": "Request timed out.", "transport": "HTTP request failed.",
+        "proxy": "Response came from the demo proxy.", "unknown": "Response origin is undetermined.",
+        "run_deadline": "Execution time budget reached.",
+    }
+    counts = Counter(case.outcome for case in result.cases)
+    for case in result.cases:
+        line = f"Case {case.index} {case.method}: {labels[case.outcome]}. Expected HTTP {case.expected_status}."
+        if case.observed_status is not None:
+            line += f" Observed {http_status(case.observed_status, compact=False)}."
+        if case.reason is not None:
+            line += f" {reasons[case.reason]}"
+        yield line
+    yield "Summary: " + ", ".join(f"{counts[outcome]} {label.lower()}" for outcome, label in labels.items()) + "."
 
 
 def _quoted(value: str) -> str:

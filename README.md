@@ -138,6 +138,27 @@ print the target URL or response body.
 | `1` | HTTP or communication failure, invalid OpenAPI document, or Docker operation failure |
 | `2` | Invalid or missing arguments |
 
+### Smoke tests
+
+With the local demo running, select each method, path and expected status:
+
+```bash
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --case HEAD /openapi.json 200
+```
+
+Use an authorized HTTP(S) origin without a base path, query or credentials.
+The command accepts up to 20 explicitly selected `GET` or `HEAD` cases with
+plain absolute paths and expected status codes from 200 through 599. It
+validates the complete plan before sending requests. The request timeout
+is 1–30 seconds, with a total execution budget of 30 seconds for the cases.
+Requests stop at the response headers, with no redirects or retries.
+
+Exit code `0` means every case passed, `1` means an unsuccessful execution,
+and `2` means invalid input. Cases that cannot start before the time budget
+expires are listed as not run. The output identifies cases by position and
+omits URLs, paths, headers and bodies. After building the trusted demo images,
+you can use `--project examples/demo_api` in place of `--url`.
+
 ### Docker demonstration
 
 Install the Docker extra and use a local Linux Docker Engine **28.0.0 or

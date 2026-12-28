@@ -84,6 +84,30 @@ def test_cli_help_links_to_documentation():
     assert result.stderr == ""
 
 
+def test_smoke_cli_reports_expected_and_observed_status(demo_url):
+    result = run_cli(
+        "test", "--url", demo_url, "--case", "GET", "/health", "200",
+        "--case", "HEAD", "/openapi.json", "404",
+    )
+    assert result.returncode == 1
+    assert "Case 1 GET: Passed. Expected HTTP 200. Observed HTTP 200 OK." in result.stdout
+    assert "Case 2 HEAD: Failed. Expected HTTP 404. Observed HTTP 200 OK." in result.stdout
+    assert "Summary: 1 passed, 1 failed, 0 communication failure, 0 not run." in result.stdout
+    assert demo_url not in result.stdout
+    assert result.stderr == ""
+
+
+def test_smoke_cli_rejects_entire_plan_before_docker():
+    result = run_cli(
+        "test", "--project", "private-path", "--case", "GET", "/health", "200",
+        "--case", "POST", "/private-path", "200",
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Invalid case 2" in result.stderr
+    assert "private-path" not in result.stderr
+
+
 @pytest.mark.parametrize(
     ("path", "status", "exit_code"),
     [

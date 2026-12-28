@@ -19,7 +19,8 @@ from trialchimp.http_client import (
     get_status_and_origin,
 )
 from trialchimp.openapi import OpenAPIError, discover
-from trialchimp.presentation import discovery_lines, http_status
+from trialchimp.presentation import discovery_lines, http_status, smoke_lines
+from trialchimp.smoke import PlanError, SmokeCase, SmokePlan, run_smoke, validate_origin
 
 TIMEOUT_ERROR = "timeout must be a positive integer"
 URL_ERROR = "expected a valid HTTP or HTTPS URL with a host and without credentials"
@@ -45,7 +46,7 @@ class SafeArgumentParser(argparse.ArgumentParser):
         elif message.startswith("unrecognized arguments:"):
             safe_message = "unrecognized or extra arguments"
         elif message.startswith("argument command: invalid choice:"):
-            safe_message = "invalid command. Choose scan, check or build-demo."
+            safe_message = "invalid command. Choose scan, check, test or build-demo."
         else:
             safe_message = "invalid arguments. See --help."
         super().error(safe_message)
@@ -204,6 +205,8 @@ def run_docker_command(args: argparse.Namespace) -> int:
             print(f"Built trusted demo images: {build_demo(args.project)}")
             return 0
         with docker_interrupts(), run_demo(args.project) as url:
+            if args.command == "test":
+                return execute_smoke(args.plan, url.copy_with(path="/"), proxied=True)
             if args.command == "scan":
                 args.url = url.copy_with(path="/openapi.json")
                 return scan(args, proxied=True)
@@ -246,6 +249,34 @@ def scan_target(args: argparse.Namespace) -> int:
     if args.project is not None:
         return run_docker_command(args)
     return scan(args)
+
+
+def execute_smoke(plan: SmokePlan, url: httpx.URL, *, proxied: bool = False) -> int:
+    try:
+        result = asyncio.run(run_smoke(plan, url, proxied=proxied))
+    except PlanError as error:
+        print(error, file=sys.stderr)
+        return 2
+    for line in smoke_lines(result):
+        print(line)
+    return 0 if all(case.outcome == "passed" for case in result.cases) else 1
+
+
+def smoke_target(args: argparse.Namespace) -> int:
+    try:
+        cases = tuple(
+            SmokeCase(method, path, int(status) if re.fullmatch(r"[0-9]{3}", status) else 0)
+            for method, path, status in args.case
+        )
+        args.plan = SmokePlan(cases, args.timeout)
+        if args.url is not None:
+            validate_origin(args.url)
+    except PlanError as error:
+        print(error, file=sys.stderr)
+        return 2
+    if args.project is not None:
+        return run_docker_command(args)
+    return execute_smoke(args.plan, args.url)
 
 
 def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
@@ -298,6 +329,17 @@ def main() -> int:
     target.add_argument("--project", type=Path, help="Trusted local demo directory")
     add_timeout_argument(check_parser)
     check_parser.add_argument("--compact", action="store_true", help="Use concise output")
+
+    smoke_parser = subparsers.add_parser("test", help="Run explicitly selected HTTP smoke cases")
+    smoke_parser.set_defaults(func=smoke_target)
+    smoke_group = smoke_parser.add_mutually_exclusive_group(required=True)
+    smoke_group.add_argument("--url", type=http_url, help="Authorized HTTP or HTTPS origin")
+    smoke_group.add_argument("--project", type=Path, help="Trusted local demo directory")
+    smoke_parser.add_argument(
+        "--case", action="append", nargs=3, metavar=("METHOD", "PATH", "STATUS"), required=True,
+        help="GET or HEAD, an absolute path and expected HTTP status (repeat for more cases)",
+    )
+    add_timeout_argument(smoke_parser)
 
     build_parser = subparsers.add_parser("build-demo", help="Build the trusted demo image")
     build_parser.set_defaults(func=run_docker_command)
