@@ -63,6 +63,25 @@ def test_cli_version():
     assert result.stderr == ""
 
 
+def test_suite_template_confirmed_against_demo(demo_url, tmp_path, monkeypatch, capsys):
+    from trialchimp import cli
+
+    path = tmp_path / "suite.json"
+    assert run_cli("suite", "init", "--output", str(path)).returncode == 0
+    monkeypatch.setattr(sys, "argv", ["trialchimp", "test", "--url", demo_url, "--suite", str(path),
+                                      "--group", "smoke"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def confirm(prompt):
+        assert "health-is-ok" in capsys.readouterr().out
+        path.write_text("{}")
+        return "RUN"
+
+    monkeypatch.setattr("builtins.input", confirm)
+    assert cli.main() == 0
+    assert "Case health-is-ok GET: Passed." in capsys.readouterr().out
+
+
 def test_cli_contract_against_local_demo(demo_url, tmp_path):
     document = tmp_path / "openapi.json"
     with httpx.Client(trust_env=False) as client:

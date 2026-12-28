@@ -1,7 +1,7 @@
 import asyncio
 import re
 import time
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, dataclass, field, replace
 from typing import Literal
 
 import httpx
@@ -36,13 +36,16 @@ class SmokePlan:
     cases: tuple[SmokeCase, ...]
     timeout: int
     openapi: InitVar[bytes | None] = None
-    contracts: tuple[ResponseContract, ...] = field(init=False, default=(), repr=False)
+    contracts: tuple[ResponseContract | None, ...] = field(init=False, default=(), repr=False)
 
     def __post_init__(self, openapi) -> None:
+        from trialchimp.suite import AuthoredCase
+
         if type(self.timeout) is not int or not 1 <= self.timeout <= RUN_SECONDS:
             raise PlanError(f"Smoke timeout must be between 1 and {RUN_SECONDS} seconds.")
         if not isinstance(self.cases, tuple) or not 1 <= len(self.cases) <= MAX_CASES:
             raise PlanError(f"Specify between 1 and {MAX_CASES} smoke cases.")
+        authored_ids = set()
         for index, case in enumerate(self.cases, 1):
             if (
                 not isinstance(case, SmokeCase)
@@ -59,10 +62,20 @@ class SmokePlan:
                 raise PlanError(
                     f"Invalid case {index}. Use GET or HEAD, a plain absolute path and status 200 to 599."
                 )
+            if isinstance(case, AuthoredCase):
+                case.validate()
+                if case.case_id in authored_ids:
+                    raise PlanError("[suite_invalid] Check suite-wide unique case IDs. No cases were sent.")
+                authored_ids.add(case.case_id)
+        if openapi is None and any(getattr(case, "contract", False) for case in self.cases):
+            raise PlanError("Supply --openapi for cases requiring a contract.")
         if openapi is not None:
             if not isinstance(openapi, bytes):
                 raise ContractError("contract_document")
             object.__setattr__(self, "contracts", compile_contracts(openapi, self.cases))
+            for case, contract in zip(self.cases, self.contracts):
+                if getattr(case, "comparisons", ()) and contract is not None and contract.validator is None:
+                    raise PlanError("[suite_invalid] Contract does not allow a JSON body. No cases were sent.")
 
 
 @dataclass(frozen=True)
@@ -77,6 +90,8 @@ class CaseResult:
     rule: str | None = None
     expected_kind: str | None = None
     observed_kind: str | None = None
+    case_id: str | None = None
+    checked_contract: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,42 +113,70 @@ def validate_origin(url: httpx.URL, *, proxied: bool = False) -> None:
 
 async def run_smoke(
     plan: SmokePlan, url: httpx.URL, *, proxied: bool = False,
-    transport: httpx.AsyncBaseTransport | None = None,
+    transport: httpx.AsyncBaseTransport | None = None, selected: tuple[int, ...] | None = None,
 ) -> SmokeResult:
     validate_origin(url, proxied=proxied)
+    cases = plan.cases
+    if any(hasattr(case, "case_id") for case in cases):
+        from copy import deepcopy
+
+        for case in cases:
+            if hasattr(case, "case_id"):
+                case.validate()
+        cases = deepcopy(cases)
+    if selected is None and any(hasattr(case, "case_id") for case in plan.cases):
+        raise PlanError("Select suite cases explicitly.")
+    if selected is not None and (not selected or any(type(i) is not int or not 0 <= i < len(plan.cases)
+                                                      for i in selected)):
+        raise PlanError("Invalid suite selection.")
     started = time.monotonic()
     deadline = started + RUN_SECONDS
     results = []
     if transport is None:
         transport = httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0, http2=False)
     async with transport:
-        for index, case in enumerate(plan.cases, 1):
+        for index, case in enumerate(cases, 1):
+            if selected is not None and index - 1 not in selected:
+                continue
+            contract = plan.contracts[index - 1] if plan.contracts else None
             timeout = min(plan.timeout, deadline - time.monotonic())
             if timeout <= 0:
                 result = CaseResult(index, case.method, case.expected_status, "not_run", reason="run_deadline")
             else:
-                contract = plan.contracts[index - 1] if plan.contracts else None
                 result = await _run_case(transport, url, index, case, timeout, proxied=proxied, contract=contract)
+            if hasattr(case, "case_id"):
+                result = replace(result, case_id=case.case_id, checked_contract=bool(contract))
             results.append(result)
     return SmokeResult("docker" if proxied else "url", time.monotonic() - started, tuple(results), bool(plan.contracts))
 
 
 async def _run_case(transport, url, index, case, timeout, *, proxied, contract):
+    comparisons = getattr(case, "comparisons", ())
+    headers = dict(getattr(case, "headers", ()))
+    if contract or comparisons:
+        headers.update({"Accept-Encoding": "identity", "Accept": "application/json"})
     request = httpx.Request(
         case.method, url.copy_with(path=case.path),
-        headers={"Accept-Encoding": "identity", "Accept": "application/json"} if contract else None,
+        headers=headers, params=getattr(case, "query", None),
         extensions={"timeout": httpx.Timeout(timeout).as_dict()},
     )
     status = origin = None
     try:
-        deadline = time.monotonic() + timeout if contract else None
+        deadline = time.monotonic() + timeout if contract or comparisons else None
         async with asyncio.timeout(timeout):
             response = await transport.handle_async_request(request)
             try:
                 status = response.status_code
                 origin = (response_origin(response.headers) or "unknown") if proxied else "direct"
-                if contract and origin in ("direct", "api") and status == case.expected_status:
-                    await check_response(contract, response, deadline)
+                if origin in ("direct", "api") and status == case.expected_status:
+                    if any(name not in response.headers for name in getattr(case, "required_headers", ())):
+                        raise ContractError("suite_header")
+                    if contract or comparisons:
+                        instance = await check_response(contract, response, deadline, read_json=bool(comparisons))
+                        if comparisons:
+                            from trialchimp.suite import verify_values
+
+                            verify_values(instance, comparisons, deadline)
             finally:
                 await response.aclose()
     except ContractError as error:
@@ -149,4 +192,6 @@ async def _run_case(transport, url, index, case, timeout, *, proxied, contract):
         return CaseResult(index, case.method, case.expected_status, "communication_error", status, origin, origin)
     outcome = "passed" if status == case.expected_status else "failed"
     reason = "contract_status" if contract and outcome == "failed" else None
+    if outcome == "failed" and not contract and hasattr(case, "case_id"):
+        reason = "suite_status"
     return CaseResult(index, case.method, case.expected_status, outcome, status, origin, reason)

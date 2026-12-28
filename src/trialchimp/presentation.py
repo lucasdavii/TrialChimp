@@ -33,7 +33,8 @@ def smoke_lines(result: SmokeResult):
     if counts["inconclusive"]:
         labels["inconclusive"] = "Inconclusive"
     for case in result.cases:
-        line = f"Case {case.index} {case.method}: {labels[case.outcome]}. Expected HTTP {case.expected_status}."
+        label = case.case_id or case.index
+        line = f"Case {label} {case.method}: {labels[case.outcome]}. Expected HTTP {case.expected_status}."
         if case.observed_status is not None:
             line += f" Observed {http_status(case.observed_status, compact=False)}."
         if case.reason is not None:
@@ -41,7 +42,7 @@ def smoke_lines(result: SmokeResult):
             line += f" {message}"
         if case.expected_kind is not None:
             line += f" Expected {case.expected_kind}. Observed {case.observed_kind}."
-        if result.contract_mode:
+        if case.checked_contract or (result.contract_mode and case.case_id is None):
             if case.outcome == "passed":
                 line += " Selected response contract matched."
             elif case.reason in reasons:

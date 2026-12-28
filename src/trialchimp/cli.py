@@ -22,6 +22,7 @@ from trialchimp.http_client import (
 from trialchimp.openapi import MAX_DOCUMENT_BYTES, OpenAPIError, discover
 from trialchimp.presentation import discovery_lines, http_status, smoke_lines
 from trialchimp.smoke import PlanError, SmokeCase, SmokePlan, run_smoke, validate_origin
+from trialchimp.suite_cli import add_authoring, prepare_suite
 
 TIMEOUT_ERROR = "timeout must be a positive integer"
 URL_ERROR = "expected a valid HTTP or HTTPS URL with a host and without credentials"
@@ -47,7 +48,7 @@ class SafeArgumentParser(argparse.ArgumentParser):
         elif message.startswith("unrecognized arguments:"):
             safe_message = "unrecognized or extra arguments"
         elif message.startswith("argument command: invalid choice:"):
-            safe_message = "invalid command. Choose scan, check, test or build-demo."
+            safe_message = "invalid command. Choose scan, check, test, suite or build-demo."
         else:
             safe_message = "invalid arguments. See --help."
         super().error(safe_message)
@@ -207,7 +208,7 @@ def run_docker_command(args: argparse.Namespace) -> int:
             return 0
         with docker_interrupts(), run_demo(args.project) as url:
             if args.command == "test":
-                return execute_smoke(args.plan, url.copy_with(path="/"), proxied=True)
+                return execute_smoke(args.plan, url.copy_with(path="/"), proxied=True, selected=args.selected)
             if args.command == "scan":
                 args.url = url.copy_with(path="/openapi.json")
                 return scan(args, proxied=True)
@@ -252,9 +253,9 @@ def scan_target(args: argparse.Namespace) -> int:
     return scan(args)
 
 
-def execute_smoke(plan: SmokePlan, url: httpx.URL, *, proxied: bool = False) -> int:
+def execute_smoke(plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None) -> int:
     try:
-        result = asyncio.run(run_smoke(plan, url, proxied=proxied))
+        result = asyncio.run(run_smoke(plan, url, proxied=proxied, selected=selected))
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2
@@ -267,7 +268,7 @@ def smoke_target(args: argparse.Namespace) -> int:
     try:
         cases = tuple(
             SmokeCase(method, path, int(status) if re.fullmatch(r"[0-9]{3}", status) else 0)
-            for method, path, status in args.case
+            for method, path, status in args.case or ()
         )
         document = None
         if args.openapi is not None:
@@ -276,9 +277,16 @@ def smoke_target(args: argparse.Namespace) -> int:
                 raise ContractError("contract_file")
             with path.open("rb") as stream:
                 document = stream.read(MAX_DOCUMENT_BYTES + 1)
-        args.plan = SmokePlan(cases, args.timeout, document)
         if args.url is not None:
             validate_origin(args.url)
+        args.selected = None
+        if args.suite is not None:
+            if not prepare_suite(args, document):
+                return 130
+        else:
+            if args.group or args.case_id:
+                raise PlanError("Use --suite with --group or --case-id.")
+            args.plan = SmokePlan(cases, args.timeout, document)
     except OSError:
         print(f"{ContractError('contract_file')} No cases were sent.", file=sys.stderr)
         return 2
@@ -291,7 +299,7 @@ def smoke_target(args: argparse.Namespace) -> int:
         return 2
     if args.project is not None:
         return run_docker_command(args)
-    return execute_smoke(args.plan, args.url)
+    return execute_smoke(args.plan, args.url, selected=args.selected)
 
 
 def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
@@ -350,8 +358,12 @@ def main() -> int:
     smoke_group = smoke_parser.add_mutually_exclusive_group(required=True)
     smoke_group.add_argument("--url", type=http_url, help="Authorized HTTP or HTTPS origin")
     smoke_group.add_argument("--project", type=Path, help="Trusted local demo directory")
-    smoke_parser.add_argument(
-        "--case", action="append", nargs=3, metavar=("METHOD", "PATH", "STATUS"), required=True,
+    source = smoke_parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--suite", type=Path, help="Local version 1 JSON suite")
+    smoke_parser.add_argument("--group", action="append", default=[], help="Select a group by ID")
+    smoke_parser.add_argument("--case-id", action="append", default=[], help="Select a suite case by ID")
+    source.add_argument(
+        "--case", action="append", nargs=3, metavar=("METHOD", "PATH", "STATUS"),
         help="GET or HEAD, an absolute path and expected HTTP status (repeat for more cases)",
     )
     add_timeout_argument(smoke_parser)
@@ -361,5 +373,6 @@ def main() -> int:
     build_parser.set_defaults(func=run_docker_command)
     build_parser.add_argument("--project", type=Path, required=True, help="Trusted local demo directory")
 
+    add_authoring(subparsers)
     args = parser.parse_args()
     return args.func(args)

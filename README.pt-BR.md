@@ -188,6 +188,33 @@ de 2 MiB, 20 mil valores e 64 níveis. Compilação e validação do corpo têm 
 cooperativos separados de dois segundos. A leitura também consome o timeout do caso.
 Sem `--openapi`, os testes de fumaça continuam verificando somente o status.
 
+### Autoria de suítes
+
+Para criar uma suíte reutilizável para qualquer um dos dois alvos, gere um modelo JSON ou use a criação assistida:
+
+```console
+python -m trialchimp suite init --output demo.json
+python -m trialchimp suite init --guided --output meus-testes.json
+python -m trialchimp test --url http://127.0.0.1:8000 --suite demo.json --case-id health-is-ok
+python -m trialchimp test --project examples/demo_api --suite demo.json --group smoke
+```
+
+O formato 1 inclui instruções e exemplos inativos em `_instructions` e `_examples`. A criação exige um arquivo novo.
+Em cada grupo, edite `request` e `expect` dos casos. GET e HEAD aceitam dados escalares sintéticos em
+`path_params` (segmentos inteiros como `{id}`), `query` e `headers`. Os cabeçalhos de entrada permitidos são
+`Accept-Language`, `X-Demo-Header` e `X-Test-Label`. Corpos de requisição estão fora do subconjunto.
+Defina `expect.status` e acrescente verificações como `{"op":"header_present","name":"Content-Type"}`
+ou `{"op":"json_equals","pointer":"/status","value":"ok"}`. Um ponteiro vazio verifica o JSON inteiro.
+Use `expect.contract` igual a true e um arquivo local em `--openapi` para verificar também o contrato.
+
+Use IDs sintéticos com até 48 caracteres, começando por letra ASCII minúscula e contendo letras minúsculas,
+dígitos ou hífens. Cada ID de caso deve ser único na suíte. Os seletores de grupo e caso podem ser repetidos.
+O arquivo inteiro é validado antes da prévia. Digitar `RUN` no terminal executa a seleção uma vez, na ordem do arquivo.
+O assistente oferece exemplos e permite corrigir cada campo sem descartar as respostas anteriores. A prévia
+mostra os moldes de rota, o status esperado, os cabeçalhos verificados e os ponteiros JSON. Valores de parâmetros
+de caminho, consulta, cabeçalhos de entrada e comparações JSON ficam ocultos. Use nomes de rota e IDs sintéticos.
+Cada suíte admite até 256 KiB e 20 casos. Recusar retorna 130 e uma execução sem terminal interativo retorna 2.
+
 ### Demonstração em Docker
 
 Instale o extra Docker e use um Docker Engine Linux local **28.0.0 ou

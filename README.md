@@ -186,6 +186,33 @@ responses are inconclusive. The document and body are each limited to 2 MiB,
 two-second cooperative budgets. Body reading also consumes the case timeout.
 Without `--openapi`, smoke tests continue to inspect only the status.
 
+### Authored test suites
+
+Generate an editable JSON template or use the terminal wizard to enter multiple cases:
+
+```console
+python -m trialchimp suite init --output demo.json
+python -m trialchimp suite init --guided --output my-tests.json
+python -m trialchimp test --url http://127.0.0.1:8000 --suite demo.json --case-id health-is-ok
+python -m trialchimp test --project examples/demo_api --suite demo.json --group smoke
+```
+
+The version 1 template includes inert `_instructions` and `_examples`. New files are created exclusively.
+In each group, edit a case's `request` and `expect`. For GET and HEAD, use scalar synthetic inputs in
+`path_params` (whole segments such as `{id}`), `query` or `headers`. Allowed request headers are
+`Accept-Language`, `X-Demo-Header` and `X-Test-Label`. Request bodies are unsupported.
+Set `expect.status` and optionally add checks with `{"op":"header_present","name":"Content-Type"}`
+or `{"op":"json_equals","pointer":"/status","value":"ok"}`. An empty pointer checks the entire JSON value.
+Set `expect.contract` to true and supply a local `--openapi` file for additional contract validation.
+
+Use short synthetic IDs (a lowercase ASCII letter followed by up to 47 lowercase letters, digits or hyphens).
+Case IDs are unique throughout the suite. Select groups or cases explicitly with repeatable selectors.
+The whole file is validated, then the selection runs once in file order after you type `RUN` in a terminal.
+The wizard shows examples and retries invalid fields without discarding earlier answers. The execution preview
+shows endpoint templates, expected status, header checks and JSON Pointer locations. It hides bound path values,
+query values, request header values and expected JSON values. Use synthetic route names and identifiers.
+Limits are 256 KiB and 20 cases per suite. Declining returns 130, and an unattended invocation returns 2.
+
 ### Docker demonstration
 
 Install the Docker extra and use a local Linux Docker Engine **28.0.0 or

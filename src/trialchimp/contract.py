@@ -27,6 +27,10 @@ KNOWN_UNSUPPORTED = {
 
 # Only constant codes and allowlisted rules reach the presentation layer.
 MESSAGES = {
+    "suite_document": "Expected unambiguous UTF-8 suite JSON. Check the file.",
+    "suite_header": "An expected response header is absent. Check the authored expectation.",
+    "suite_status": "The observed HTTP status differs from the authored expectation. Review the selected case.",
+    "suite_value": "The selected JSON value is missing or differs in type or value. Check the authored expectation.",
     "contract_file": "Expected a readable local JSON file. Check the file type, location and permissions.",
     "contract_dependency": "Contract validation requires jsonschema. Install TrialChimp with the contract extra.",
     "contract_document": "Expected unambiguous OpenAPI 3.0 or 3.1 JSON. Check the document structure.",
@@ -293,7 +297,7 @@ class Compiler:
                        "externalDocs", "parameters", "responses", "security"})
         if op.get("security", self.document.get("security", [])) != []:
             raise ContractError("contract_feature", "security")
-        self.parameters(item, op, captures)
+        self.parameters(item, op, captures, dict(getattr(case, "query", ())), dict(getattr(case, "headers", ())))
         responses = op.get("responses")
         if not isinstance(responses, dict):
             raise ContractError("contract_response")
@@ -322,7 +326,7 @@ class Compiler:
             validator = None
         return ResponseContract(validator)
 
-    def parameters(self, item, op, captures):
+    def parameters(self, item, op, captures, query, headers):
         effective = {}
         for source in (item, op):
             entries = source.get("parameters", [])
@@ -342,6 +346,9 @@ class Compiler:
             effective.update(layer)
         if {name for loc, name in effective if loc == "path"} != set(captures):
             raise ContractError("contract_parameter")
+        supplied = {"path": captures, "query": query, "header": headers}
+        if any((loc, name) not in effective for loc, values in supplied.items() for name in values):
+            raise ContractError("contract_parameter")
         for (location, name), p in effective.items():
             only_keys(p, {"in", "name", "schema", "required", "description", "deprecated",
                           "style", "explode", "example", "examples"})
@@ -353,14 +360,15 @@ class Compiler:
             }:
                 raise ContractError("contract_parameter")
             if (p.get("style", style) != style or type(p.get("explode", False)) is not bool
-                    or type(required) is not bool or required != (location == "path")):
+                    or type(required) is not bool or (location == "path" and not required)
+                    or (required and name not in supplied[location])):
                 raise ContractError("contract_parameter")
             validator = self.make_validator(p.get("schema"))
             kind = validator.schema["type"]
             if kind not in ("string", "integer", "number", "boolean"):
                 raise ContractError("contract_parameter")
-            if location == "path":
-                value = captures[name]
+            if name in supplied[location]:
+                value = supplied[location][name]
                 if kind != "string":
                     value = bounded_json(value.encode(), self.deadline, "contract_parameter")
                 if not validator.is_valid(value):
@@ -378,7 +386,7 @@ def compile_contracts(body, cases):
     token = _VALIDATION_DEADLINE.set(deadline)
     try:
         for index, case in enumerate(cases, 1):
-            result.append(compiler.select(case))
+            result.append(compiler.select(case) if getattr(case, "contract", True) else None)
             check_time(deadline)
     except ContractError as error:
         error.add_note(f"Case {index}")
@@ -388,8 +396,9 @@ def compile_contracts(body, cases):
     return tuple(result)
 
 
-async def check_response(contract, response, deadline):
-    if contract.validator is not None:
+async def check_response(contract, response, deadline, *, read_json=False):
+    needs_json = read_json or (contract is not None and contract.validator is not None)
+    if needs_json:
         if response.headers.get("content-encoding", "identity").lower() != "identity":
             raise ContractError("contract_encoding")
         media = response.headers.get_list("content-type")
@@ -405,15 +414,17 @@ async def check_response(contract, response, deadline):
     chunks = response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw()
     async for chunk in chunks:
         check_time(deadline)
-        if contract.validator is None and chunk:
+        if not needs_json and chunk:
             raise ContractError("contract_content", "body", expected="empty body", observed="response bytes")
         if len(body) + len(chunk) > MAX_DOCUMENT_BYTES:
             raise ContractError("contract_limit")
         body.extend(chunk)
     check_time(deadline)
-    if contract.validator is not None:
+    if needs_json:
         deadline = min(deadline, time.monotonic() + PHASE_SECONDS)
         instance = bounded_json(body, deadline, "contract_json")
+        if contract is None:
+            return instance
         token = _VALIDATION_DEADLINE.set(deadline)
         try:
             error = next(contract.validator.iter_errors(instance), None)
@@ -426,3 +437,4 @@ async def check_response(contract, response, deadline):
                 expected = " or ".join(types) if isinstance(types, list) else types
                 raise ContractError("contract_schema", "type", expected=expected, observed=json_type(error.instance))
             raise ContractError("contract_schema", error.validator)
+        return instance
