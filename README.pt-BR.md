@@ -215,6 +215,35 @@ mostra os moldes de rota, o status esperado, os cabeçalhos verificados e os pon
 de caminho, consulta, cabeçalhos de entrada e comparações JSON ficam ocultos. Use nomes de rota e IDs sintéticos.
 Cada suíte admite até 256 KiB e 20 casos. Recusar retorna 130 e uma execução sem terminal interativo retorna 2.
 
+### Sugestões de testes via OpenAPI
+
+```console
+python -m pip install -e ".[contract]"
+python -m trialchimp suite suggest --openapi examples/contracts/health.json
+python -m trialchimp suite suggest --openapi examples/contracts/health.json --case-id case-1 --output sugeridos.json
+python -m trialchimp test --url http://127.0.0.1:8000 --suite sugeridos.json --group suggested --openapi examples/contracts/health.json
+```
+
+O comando `suite suggest` lista opções sem usar a rede. **Ready** indica que a
+operação pode ser exportada sem entradas. **Needs-input** indica que falta um
+parâmetro obrigatório ou que o documento não define um único status exato de
+sucesso. **Incompatible** indica operação ou contrato fora do subconjunto suportado.
+
+Exporte somente os IDs escolhidos. Para um caso com status documentado e parâmetros
+obrigatórios, forneça `--inputs entradas.json`, por exemplo
+`{"case-3":{"path_params":{"id":7},"query":{"limit":5}}}`. Use seus próprios valores sintéticos.
+O TrialChimp não preenche valores com exemplos ou padrões do OpenAPI. A exportação
+inclui validação de contrato por padrão. Use `--smoke` para exportar somente a
+verificação de status e omita `--openapi` ao executar essa suíte.
+A prévia ainda exige `RUN` antes de qualquer requisição. Use o mesmo documento na
+listagem e na exportação, pois os IDs refletem a ordem das operações. A exportação
+rejeita expectativas de status indefinidas, esquemas incompatíveis e parâmetros
+que selecionem outra rota. Ela registra o SHA-256 do OpenAPI e o método, caminho e
+status exatos de cada expectativa. Se o arquivo OpenAPI mudar, gere as sugestões
+novamente. Parâmetros numéricos preservam a precisão em
+texto para envio via HTTP. A suíte serializada é validada antes da criação do arquivo.
+O subconjunto aceita OpenAPI JSON local 3.0/3.1, GET e HEAD.
+
 ### Demonstração em Docker
 
 Instale o extra Docker e use um Docker Engine Linux local **28.0.0 ou

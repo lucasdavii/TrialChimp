@@ -108,11 +108,11 @@ def json_type(value):
             Decimal: "number", list: "array", dict: "object"}[type(value)]
 
 
-def bounded_json(body, deadline, invalid):
+def bounded_json(body, deadline, invalid, *, parse_number=number):
     if len(body) > MAX_DOCUMENT_BYTES:
         raise ContractError("contract_limit")
     try:
-        value = _load_document(body, parse_float=number, parse_int=number, max_separators=MAX_NODES)
+        value = _load_document(body, parse_float=parse_number, parse_int=parse_number, max_separators=MAX_NODES)
     except OpenAPIError as error:
         code = "contract_limit" if "limit" in str(error) else invalid
         raise ContractError(code) from None
@@ -254,15 +254,15 @@ class Compiler:
         check_time(self.deadline)
         return self.validator(compiled)
 
-    def select(self, case):
+    def locate(self, path):
         paths = self.document.get("paths")
         if not isinstance(paths, dict):
             raise ContractError("contract_document")
-        template = case.path
+        template = path
         captures = {}
         if template not in paths:
             matches = []
-            actual = case.path.split("/")
+            actual = path.split("/")
             for candidate in paths:
                 self.spend()
                 segments = candidate.split("/")
@@ -287,30 +287,45 @@ class Compiler:
             if len(matches) != 1:
                 raise ContractError("contract_operation")
             template, captures = matches[0]
-        item = paths[template]
+        return template, captures
+
+    def operation(self, template, method):
+        item = self.document["paths"][template]
         if not isinstance(item, dict) or "$ref" in item:
             raise ContractError("contract_reference")
-        op = item.get(case.method.lower())
+        op = item.get(method.lower())
         if not isinstance(op, dict):
             raise ContractError("contract_operation")
         only_keys(op, {"summary", "description", "operationId", "tags", "deprecated", "servers",
                        "externalDocs", "parameters", "responses", "security"})
         if op.get("security", self.document.get("security", [])) != []:
             raise ContractError("contract_feature", "security")
-        self.parameters(item, op, captures, dict(getattr(case, "query", ())), dict(getattr(case, "headers", ())))
+        return item, op
+
+    def responses(self, op):
         responses = op.get("responses")
         if not isinstance(responses, dict):
             raise ContractError("contract_response")
         if any(key != "default" and not key.startswith("x-")
                and not re.fullmatch(r"[1-5](?:[0-9]{2}|XX)", key) for key in responses):
             raise ContractError("contract_response")
+        return responses
+
+    def select(self, case):
+        template, captures = self.locate(case.path)
+        item, op = self.operation(template, case.method)
+        self.parameters(item, op, captures, dict(getattr(case, "query", ())), dict(getattr(case, "headers", ())))
+        responses = self.responses(op)
         status = str(case.expected_status)
         for key in (status, status[0] + "XX", "default"):
             if key in responses:
                 break
         else:
             raise ContractError("contract_response")
-        response, _ = self.resolve(responses[key], "responses")
+        return self.response(responses[key], case.method, case.expected_status)
+
+    def response(self, entry, method, status):
+        response, _ = self.resolve(entry, "responses")
         only_keys(response, {"description", "content"})
         content = response.get("content", {})
         if not isinstance(content, dict):
@@ -322,11 +337,11 @@ class Compiler:
             media = content["application/json"]
             only_keys(media, {"schema", "example", "examples"})
             validator = self.make_validator(media.get("schema"))
-        if case.method == "HEAD" or case.expected_status in (204, 205, 304):
+        if method == "HEAD" or status in (204, 205, 304):
             validator = None
         return ResponseContract(validator)
 
-    def parameters(self, item, op, captures, query, headers):
+    def parameters(self, item, op, captures, query, headers, *, inventory=False):
         effective = {}
         for source in (item, op):
             entries = source.get("parameters", [])
@@ -347,6 +362,7 @@ class Compiler:
         if {name for loc, name in effective if loc == "path"} != set(captures):
             raise ContractError("contract_parameter")
         supplied = {"path": captures, "query": query, "header": headers}
+        required_inputs = []
         if any((loc, name) not in effective for loc, values in supplied.items() for name in values):
             raise ContractError("contract_parameter")
         for (location, name), p in effective.items():
@@ -361,18 +377,29 @@ class Compiler:
                 raise ContractError("contract_parameter")
             if (p.get("style", style) != style or type(p.get("explode", False)) is not bool
                     or type(required) is not bool or (location == "path" and not required)
-                    or (required and name not in supplied[location])):
+                    or (required and name not in supplied[location] and not inventory)):
                 raise ContractError("contract_parameter")
             validator = self.make_validator(p.get("schema"))
             kind = validator.schema["type"]
             if kind not in ("string", "integer", "number", "boolean"):
                 raise ContractError("contract_parameter")
-            if name in supplied[location]:
+            if required:
+                required_inputs.append((location, name, kind))
+            if name in supplied[location] and not inventory:
                 value = supplied[location][name]
                 if kind != "string":
                     value = bounded_json(value.encode(), self.deadline, "contract_parameter")
                 if not validator.is_valid(value):
                     raise ContractError("contract_parameter")
+        return tuple(sorted(required_inputs))
+
+
+def validate_case_contract(compiler, case):
+    token = _VALIDATION_DEADLINE.set(compiler.deadline)
+    try:
+        return compiler.select(case)
+    finally:
+        _VALIDATION_DEADLINE.reset(token)
 
 
 def compile_contracts(body, cases):

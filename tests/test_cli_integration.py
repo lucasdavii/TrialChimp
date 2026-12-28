@@ -82,6 +82,24 @@ def test_suite_template_confirmed_against_demo(demo_url, tmp_path, monkeypatch, 
     assert "Case health-is-ok GET: Passed." in capsys.readouterr().out
 
 
+def test_suggestion_export_reused_with_confirmation(demo_url, tmp_path, monkeypatch, capsys):
+    from trialchimp import cli
+
+    suite = tmp_path / "suggested.json"
+    spec = "examples/contracts/health.json"
+    result = run_cli("suite", "suggest", "--openapi", spec, "--case-id", "case-1", "--output", str(suite))
+    assert result.returncode == 0 and "No requests were sent" in result.stdout
+    args = ["trialchimp", "test", "--url", demo_url, "--suite", str(suite),
+            "--group", "suggested", "--openapi", spec]
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    assert cli.main() == 130
+    monkeypatch.setattr("builtins.input", lambda _: "RUN")
+    assert cli.main() == 0
+    assert "Case case-1 GET: Passed." in capsys.readouterr().out
+
+
 def test_cli_contract_against_local_demo(demo_url, tmp_path):
     document = tmp_path / "openapi.json"
     with httpx.Client(trust_env=False) as client:

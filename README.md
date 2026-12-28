@@ -213,6 +213,34 @@ shows endpoint templates, expected status, header checks and JSON Pointer locati
 query values, request header values and expected JSON values. Use synthetic route names and identifiers.
 Limits are 256 KiB and 20 cases per suite. Declining returns 130, and an unattended invocation returns 2.
 
+### OpenAPI test suggestions
+
+```console
+python -m pip install -e ".[contract]"
+python -m trialchimp suite suggest --openapi examples/contracts/health.json
+python -m trialchimp suite suggest --openapi examples/contracts/health.json --case-id case-1 --output suggested.json
+python -m trialchimp test --url http://127.0.0.1:8000 --suite suggested.json --group suggested --openapi examples/contracts/health.json
+```
+
+The first command after installation lists cases offline. **Ready** means the operation
+can be exported without inputs. **Needs-input** means a required parameter is missing
+or the document does not identify one exact success status. **Incompatible** means
+the operation or its contract is outside the supported subset.
+
+Export only the chosen IDs. For a case with a documented status that requires parameters,
+provide `--inputs bindings.json`, with content such as
+`{"case-3":{"path_params":{"id":7},"query":{"limit":5}}}`. Supply your own synthetic values.
+OpenAPI defaults and examples are never inserted. Export defaults to contract checks.
+Use `--smoke` to export status-only cases and omit `--openapi` when running that suite.
+The preview still requires `RUN` before any request. Keep the OpenAPI document fixed
+between listing and export, since IDs reflect its sorted operations. Export rejects
+unresolved status expectations, unsupported schemas, and bindings that select another route.
+Export records the OpenAPI SHA-256 and the exact method, path and status behind each
+expectation. If the OpenAPI file changes, regenerate the suggestions from that file.
+Numeric bindings retain their precision as HTTP parameter strings.
+The complete serialized suite is validated before the output file is created.
+Only local OpenAPI JSON 3.0/3.1 and GET or HEAD are eligible.
+
 ### Docker demonstration
 
 Install the Docker extra and use a local Linux Docker Engine **28.0.0 or

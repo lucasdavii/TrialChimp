@@ -146,11 +146,15 @@ def create_suite(args):
 
 
 def add_authoring(subparsers):
+    from trialchimp.suggestions import add_suggest
+
     suite = subparsers.add_parser("suite", help="Create editable test suites")
-    init = suite.add_subparsers(dest="suite_command", required=True).add_parser("init")
+    commands = suite.add_subparsers(dest="suite_command", required=True)
+    init = commands.add_parser("init")
     init.add_argument("--output", required=True, type=Path)
     init.add_argument("--guided", action="store_true", help="Create cases through terminal prompts")
     init.set_defaults(func=create_suite)
+    add_suggest(commands)
 
 
 def preview_key(key):
