@@ -11,6 +11,7 @@ import tarfile
 import time
 import warnings
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -23,7 +24,7 @@ from requests.exceptions import RequestException
 from trialchimp.http_client import response_origin
 
 DEMO_FILES = ("Dockerfile", "app.py", "requirements.txt", "requirements.lock")
-DEMO_DIGEST = "7e8964b13a67126ff4af255f24db35dc7a6708b2e1dab16f8fda3510f608d03e"
+DEMO_DIGEST = "cdd59caec7310fb57b91987bc7fda6fa5fe05c8a584545ab8fe431c56e1e5d45"
 IMAGE_TAG = "trialchimp-demo:" + DEMO_DIGEST[:16]
 SOURCE_LABEL = "org.trialchimp.demo.source"
 RUN_LABEL = "org.trialchimp.demo.run"
@@ -597,6 +598,35 @@ def session_lifetime(client: docker.DockerClient, name: str):
 
 
 @contextmanager
+def _post_session(url: httpx.URL):
+    lease = _PostSession(url.copy_with(path="/"))
+    token = _active_post_session.set(lease)
+    try:
+        yield
+    finally:
+        lease.active = False
+        _active_post_session.reset(token)
+
+
+@dataclass
+class _PostSession:
+    origin: httpx.URL
+    active: bool = True
+    used: bool = False
+
+
+_active_post_session: ContextVar[_PostSession | None] = ContextVar("demo_post_session", default=None)
+
+
+def claim_post_session(origin: httpx.URL) -> _PostSession | None:
+    lease = _active_post_session.get()
+    if lease is None or not lease.active or lease.used or lease.origin != origin:
+        return None
+    lease.used = True
+    return lease
+
+
+@contextmanager
 def run_demo(project: Path):
     with trusted_context(project), closing(local_client(timeout=5)) as client:
         verify_engine_version(client)
@@ -659,4 +689,5 @@ def run_demo(project: Path):
             url = loopback_url(proxy, front, back)
             asyncio.run(wait_until_ready(url, started + STARTUP_SECONDS))
             verify_proxy_runtime(proxy, proxy_ip)
-            yield url
+            with _post_session(url):
+                yield url

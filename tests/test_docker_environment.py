@@ -320,6 +320,68 @@ def resources(client):
     )
 
 
+def test_post_session_is_bound_single_use_and_revoked():
+    url = httpx.URL("http://127.0.0.1:8080/health")
+    origin = url.copy_with(path="/")
+    assert environment.claim_post_session(origin) is None
+    with environment._post_session(url):
+        assert environment.claim_post_session(origin.copy_with(port=8081)) is None
+        lease = environment.claim_post_session(origin)
+        assert lease.active
+        assert environment.claim_post_session(origin) is None
+    assert not lease.active
+    assert environment.claim_post_session(origin) is None
+
+
+def test_post_session_cannot_bypass_confirmation_or_swap_transport():
+    from trialchimp.smoke import PlanError, run_smoke
+    from trialchimp.suite import suite_plan
+
+    root = ROOT / "examples"
+    _, plan, selected = suite_plan((root / "suites/registrations.json").read_bytes(), 5,
+                                   (root / "contracts/registrations.json").read_bytes(), [], ["create"])
+    origin = httpx.URL("http://127.0.0.1:8080/")
+
+    def unexpected(_):
+        pytest.fail("POST reached a caller-supplied transport")
+
+    with environment._post_session(origin):
+        for kwargs in ({}, {"confirmation": "RUN", "transport": httpx.MockTransport(unexpected)}):
+            with pytest.raises(PlanError, match="requires RUN"):
+                asyncio.run(run_smoke(plan, origin, proxied=True, selected=selected, **kwargs))
+        assert environment.claim_post_session(origin) is not None
+
+
+@pytest.mark.docker_e2e
+@DOCKER_E2E
+@pytest.mark.usefixtures("docker_e2e_prerequisites")
+def test_registration_suite_is_ordered_and_disposable(monkeypatch, capsys, tmp_path):
+    contract = ROOT / "examples/contracts/registrations.json"
+    suite = ROOT / "examples/suites/registrations.json"
+    args = ["trialchimp", "test", "--project", str(DEMO), "--openapi", str(contract)]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "RUN")
+    with closing(environment.local_client(timeout=5)) as client:
+        before = resources(client)
+        for _ in range(2):
+            monkeypatch.setattr(sys, "argv", [*args, "--suite", str(suite), "--group", "registration"])
+            assert cli.main() == 0
+            output = capsys.readouterr().out
+            assert "May modify demo data" in output and "demo-user" not in output
+            assert [line.split()[1] for line in output.splitlines() if line.startswith("Case ")] == [
+                "create", "duplicate", "missing", "invalid",
+            ]
+            assert resources(client) == before
+        incorrect = json.loads(suite.read_text(encoding="utf-8"))
+        incorrect["groups"][0]["cases"][0]["expect"]["status"] = 409
+        edited = tmp_path / "failed.json"
+        edited.write_text(json.dumps(incorrect), encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", [*args, "--suite", str(edited), "--case-id", "create"])
+        assert cli.main() == 1
+        assert "Observed HTTP 201" in capsys.readouterr().out
+        assert resources(client) == before
+
+
 def session_containers(client, url):
     candidates = client.containers.list(filters={"label": environment.RUN_LABEL})
     proxy = next(

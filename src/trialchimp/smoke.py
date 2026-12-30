@@ -50,7 +50,8 @@ class SmokePlan:
             if (
                 not isinstance(case, SmokeCase)
                 or type(case.method) is not str
-                or case.method not in ("GET", "HEAD")
+                or (case.method not in ("GET", "HEAD")
+                    and not (case.method == "POST" and isinstance(case, AuthoredCase)))
                 or type(case.expected_status) is not int
                 or not 200 <= case.expected_status <= 599
                 or type(case.path) is not str
@@ -114,6 +115,7 @@ def validate_origin(url: httpx.URL, *, proxied: bool = False) -> None:
 async def run_smoke(
     plan: SmokePlan, url: httpx.URL, *, proxied: bool = False,
     transport: httpx.AsyncBaseTransport | None = None, selected: tuple[int, ...] | None = None,
+    confirmation: str | None = None,
 ) -> SmokeResult:
     validate_origin(url, proxied=proxied)
     cases = plan.cases
@@ -129,6 +131,19 @@ async def run_smoke(
     if selected is not None and (not selected or any(type(i) is not int or not 0 <= i < len(plan.cases)
                                                       for i in selected)):
         raise PlanError("Invalid suite selection.")
+    writes = selected is not None and any(cases[i].method == "POST" for i in selected)
+    lease = None
+    if writes:
+        if not proxied or transport is not None or confirmation != "RUN":
+            raise PlanError("POST requires RUN confirmation and an active trusted Docker demo session.")
+        try:
+            from trialchimp.docker_environment import claim_post_session
+        except ModuleNotFoundError:
+            raise PlanError("POST requires the Docker extra and a trusted demo session.") from None
+
+        lease = claim_post_session(url)
+        if lease is None:
+            raise PlanError("POST requires an active trusted Docker demo session. No cases were sent.")
     started = time.monotonic()
     deadline = started + RUN_SECONDS
     results = []
@@ -138,6 +153,8 @@ async def run_smoke(
         for index, case in enumerate(cases, 1):
             if selected is not None and index - 1 not in selected:
                 continue
+            if lease is not None and not lease.active:
+                raise PlanError("The trusted Docker demo session is closed.")
             contract = plan.contracts[index - 1] if plan.contracts else None
             timeout = min(plan.timeout, deadline - time.monotonic())
             if timeout <= 0:
@@ -155,9 +172,12 @@ async def _run_case(transport, url, index, case, timeout, *, proxied, contract):
     headers = dict(getattr(case, "headers", ()))
     if contract or comparisons:
         headers.update({"Accept-Encoding": "identity", "Accept": "application/json"})
+    body = getattr(case, "body", None)
+    if body is not None:
+        headers["Content-Type"] = "application/json"
     request = httpx.Request(
         case.method, url.copy_with(path=case.path),
-        headers=headers, params=getattr(case, "query", None),
+        headers=headers, params=getattr(case, "query", None), content=body,
         extensions={"timeout": httpx.Timeout(timeout).as_dict()},
     )
     status = origin = None

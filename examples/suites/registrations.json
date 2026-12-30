@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "suite_id": "demo-registrations",
+  "_instructions": ["Run only against the trusted Docker demo. Each invocation starts with an empty registry."],
+  "groups": [
+    {
+      "id": "registration",
+      "cases": [
+        {
+          "id": "create",
+          "request": {"method": "POST", "path": "/registrations", "body": {"username": "demo-user"}},
+          "expect": {"status": 201, "contract": true, "checks": [{"op": "json_equals", "pointer": "/result", "value": "created"}]}
+        },
+        {
+          "id": "duplicate",
+          "request": {"method": "POST", "path": "/registrations", "body": {"username": "demo-user"}},
+          "expect": {"status": 409, "contract": true, "checks": [{"op": "json_equals", "pointer": "/result", "value": "duplicate"}]}
+        },
+        {
+          "id": "missing",
+          "request": {"method": "POST", "path": "/registrations", "body": {}},
+          "expect": {"status": 422, "contract": true, "checks": [{"op": "json_equals", "pointer": "/result", "value": "invalid"}]}
+        },
+        {
+          "id": "invalid",
+          "request": {"method": "POST", "path": "/registrations", "body": {"username": 7}},
+          "expect": {"status": 422, "contract": true, "checks": [{"op": "json_equals", "pointer": "/result", "value": "invalid"}]}
+        }
+      ]
+    }
+  ]
+}

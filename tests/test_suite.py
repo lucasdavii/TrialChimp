@@ -177,6 +177,56 @@ def test_engine_rejects_mutated_json_before_transport():
                               transport=httpx.MockTransport(lambda _: pytest.fail("Unexpected request"))))
 
 
+@pytest.mark.parametrize(("url", "proxied"), [
+    ("https://example.test", False), ("http://127.0.0.1:8080", False), ("http://127.0.0.1:8080", True),
+])
+def test_engine_refuses_post_outside_verified_demo(url, proxied, monkeypatch):
+    case = prepare(template())[1].cases[0]
+    plan = SmokePlan((replace(case, method="POST", path="/registrations", route=None, body=b"{}"),), 3)
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: pytest.fail("Transport opened"))
+    with pytest.raises(PlanError, match="trusted Docker demo session"):
+        asyncio.run(run_smoke(plan, httpx.URL(url), proxied=proxied, selected=(0,), confirmation="RUN"))
+
+
+@pytest.mark.parametrize("changes", [
+    {"body": None},
+    {"body": b'{"x":1,"x":2}'},
+    {"body": b'{"x":NaN}'},
+    {"body": b"[" * 17 + b"0" + b"]" * 17},
+    {"body": b"[" + b"0," * 1024 + b"0]"},
+    {"body": b'"' + b"x" * (16 * 1024) + b'"'},
+    {"path": "/echo/1"},
+    {"method": "GET"},
+])
+def test_engine_rejects_unsafe_post_case(changes):
+    base = prepare(template())[1].cases[0]
+    case = replace(base, method="POST", path="/registrations", route=None, body=b"{}")
+    with pytest.raises(PlanError):
+        SmokePlan((replace(case, **changes),), 3)
+
+
+def test_post_cli_blocks_manual_loopback_and_hides_confirmed_body(tmp_path, monkeypatch, capsys):
+    case = {"id": "create", "request": {"method": "POST", "path": "/registrations",
+                                        "body": {"username": "private-demo"}},
+            "expect": {"status": 201}}
+    data = template()
+    data["groups"][0]["cases"] = [case]
+    path = tmp_path / "suite.json"
+    path.write_text(json.dumps(data))
+    selection = ["--suite", str(path), "--group", "smoke"]
+    monkeypatch.setattr(sys, "argv", ["trialchimp", "test", "--url", "http://127.0.0.1:8888", *selection])
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("Prompt opened for manual loopback"))
+    assert cli.main() == 2
+    monkeypatch.setattr(sys, "argv", ["trialchimp", "test", "--project", "examples/demo_api", *selection])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    monkeypatch.setattr(cli, "run_docker_command", lambda _: pytest.fail("Docker started before RUN"))
+    assert cli.main() == 130
+    captured = capsys.readouterr()
+    assert "May modify demo data" in captured.out
+    assert "private-demo" not in captured.out + captured.err
+
+
 def test_preview_shows_routes_and_checks_without_values(tmp_path, monkeypatch, capsys):
     data = template()
     case = data["groups"][0]["cases"][0]

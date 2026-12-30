@@ -1,5 +1,6 @@
 """Version 1 authored suites. Parsing and selection perform no HTTP requests."""
 
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ MAX_BYTES = 256 * 1024
 ID = r"[a-z][a-z0-9-]{0,47}"
 NAME = r"[A-Za-z_][A-Za-z0-9_-]{0,63}"
 HEADERS = {"accept-language", "x-demo-header", "x-test-label"}
+POST_PATH = "/registrations"
+MAX_POST_BYTES = 16 * 1024
 
 
 def require(condition, rule):
@@ -61,11 +64,22 @@ class AuthoredCase(SmokeCase):
     required_headers: tuple
     comparisons: tuple
     route: str | None = None
+    body: bytes | None = None
 
     def validate(self):
         identifier(self.case_id)
         identifier(self.group)
         require(type(self.contract) is bool, "contract flag")
+        if self.method == "POST":
+            require(self.path == POST_PATH, "POST demo registration route")
+            require(type(self.body) is bytes and len(self.body) <= MAX_POST_BYTES, "POST JSON body (16 KiB)")
+            try:
+                value = bounded_json(self.body, time.monotonic() + 2, "suite_document")
+            except ContractError:
+                raise PlanError("[suite_invalid] Invalid or excessive POST JSON body. No cases were sent.") from None
+            validate_json_value(value, nodes=1024, levels=16, size=MAX_POST_BYTES)
+        else:
+            require(self.body is None, "POST-only request body")
         if self.route is not None:
             validate_route(self.route)
             parts = self.route.split("/")
@@ -102,14 +116,13 @@ def pointer_for(tokens):
     return "".join("/" + token.replace("~", "~0").replace("/", "~1") for token in tokens)
 
 
-def validate_json_value(value):
-    remaining = MAX_NODES
-    size = MAX_BYTES
+def validate_json_value(value, *, nodes=MAX_NODES, levels=64, size=MAX_BYTES):
+    remaining = nodes
 
     def visit(node, depth):
         nonlocal remaining, size
         remaining -= 1
-        require(remaining >= 0 and depth <= 64, "JSON value complexity")
+        require(remaining >= 0 and depth <= levels, "JSON value complexity")
         kind = type(node)
         if kind in (list, dict):
             if kind is dict:
@@ -130,6 +143,21 @@ def validate_json_value(value):
             require(node is None or kind is bool or (kind is int and node.bit_length() <= 856), "JSON value")
 
     visit(value, 0)
+
+
+def encode_post_body(value):
+    validate_json_value(value, nodes=1024, levels=16, size=MAX_POST_BYTES)
+
+    def encode(node):
+        if isinstance(node, dict):
+            return "{" + ",".join(json.dumps(key) + ":" + encode(child) for key, child in node.items()) + "}"
+        if isinstance(node, list):
+            return "[" + ",".join(map(encode, node)) + "]"
+        return str(node) if isinstance(node, Decimal) else json.dumps(node)
+
+    body = encode(value).encode("ascii")
+    require(len(body) <= MAX_POST_BYTES, "POST JSON body (16 KiB)")
+    return body
 
 
 def bind_path(path, bindings):
@@ -177,13 +205,14 @@ def parse_checks(checks):
 def parse_case(raw, group):
     fields(raw, ("id", "request", "expect"))
     request, expect = raw["request"], raw["expect"]
-    fields(request, ("method", "path"), ("path_params", "query", "headers"))
+    fields(request, ("method", "path"), ("path_params", "query", "headers", "body"))
     fields(expect, ("status",), ("contract", "checks"))
     path = bind_path(request["path"], request.get("path_params", {}))
     headers, comparisons = parse_checks(expect.get("checks", []))
     return AuthoredCase(request["method"], path, expect["status"], raw["id"], group, expect.get("contract", False),
                         pairs(request.get("query", {})), pairs(request.get("headers", {}), headers=True),
-                        headers, comparisons, request["path"])
+                        headers, comparisons, request["path"],
+                        encode_post_body(request["body"]) if "body" in request else None)
 
 
 def suite_plan(body, timeout, document, groups, ids):

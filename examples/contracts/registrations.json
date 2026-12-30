@@ -1,0 +1,107 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TrialChimp Demo API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/registrations": {
+      "post": {
+        "summary": "Create Registration",
+        "description": "Create a synthetic username once per demo process. Usernames are case-sensitive.",
+        "operationId": "create_registration_registrations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "maxLength": 32,
+                    "minLength": 3,
+                    "title": "Username"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "username"
+                ],
+                "title": "Registration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "A new username was registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "created"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "result"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The username already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "duplicate"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "result"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Expected only a username string of 3 to 32 characters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "invalid"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "result"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -208,7 +208,8 @@ def run_docker_command(args: argparse.Namespace) -> int:
             return 0
         with docker_interrupts(), run_demo(args.project) as url:
             if args.command == "test":
-                return execute_smoke(args.plan, url.copy_with(path="/"), proxied=True, selected=args.selected)
+                return execute_smoke(args.plan, url.copy_with(path="/"), proxied=True, selected=args.selected,
+                                     confirmation="RUN" if args.suite is not None else None)
             if args.command == "scan":
                 args.url = url.copy_with(path="/openapi.json")
                 return scan(args, proxied=True)
@@ -253,9 +254,9 @@ def scan_target(args: argparse.Namespace) -> int:
     return scan(args)
 
 
-def execute_smoke(plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None) -> int:
+def execute_smoke(plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None, confirmation=None) -> int:
     try:
-        result = asyncio.run(run_smoke(plan, url, proxied=proxied, selected=selected))
+        result = asyncio.run(run_smoke(plan, url, proxied=proxied, selected=selected, confirmation=confirmation))
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2

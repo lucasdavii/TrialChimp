@@ -63,6 +63,15 @@ def test_cli_version():
     assert result.stderr == ""
 
 
+def test_registration_contract_matches_live_demo(demo_url):
+    import json
+
+    contract = json.loads((ROOT / "examples/contracts/registrations.json").read_bytes())
+    with httpx.Client(trust_env=False) as client:
+        document = client.get(demo_url + "/openapi.json").raise_for_status().json()
+    assert document["paths"]["/registrations"] == contract["paths"]["/registrations"]
+
+
 def test_suite_template_confirmed_against_demo(demo_url, tmp_path, monkeypatch, capsys):
     from trialchimp import cli
 
@@ -270,7 +279,8 @@ def test_scan_fetches_openapi_without_exposing_url(demo_url):
     assert result.returncode == 0
     assert 'GET "/health"' in result.stdout
     assert 'Path "item_id" (Required)' in result.stdout
-    assert "Discovered operations: 5" in result.stdout
+    assert 'POST "/registrations"' in result.stdout
+    assert "Discovered operations: 6" in result.stdout
     assert "No endpoints were executed." in result.stdout
     assert "Description:" in result.stdout
     assert "New to TrialChimp?" not in result.stdout

@@ -1,9 +1,52 @@
 import asyncio
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 app = FastAPI(title="TrialChimp Demo API")
+registrations: set[str] = set()
+
+
+class Registration(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    username: str = Field(min_length=3, max_length=32)
+
+
+def registration_response(result: str, description: str) -> dict:
+    return {
+        "description": description,
+        "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["result"],
+            "additionalProperties": False,
+            "properties": {"result": {"type": "string", "enum": [result]}},
+        }}},
+    }
+
+
+@app.post(
+    "/registrations",
+    status_code=201,
+    description="Create a synthetic username once per demo process. Usernames are case-sensitive.",
+    openapi_extra={"requestBody": {"required": True, "content": {
+        "application/json": {"schema": Registration.model_json_schema()},
+    }}},
+    responses={
+        201: registration_response("created", "A new username was registered."),
+        409: registration_response("duplicate", "The username already exists."),
+        422: registration_response("invalid", "Expected only a username string of 3 to 32 characters."),
+    },
+)
+async def create_registration(request: Request) -> JSONResponse:
+    try:
+        registration = Registration.model_validate(await request.json())
+    except (ValueError, ValidationError, RecursionError):
+        return JSONResponse({"result": "invalid"}, status_code=422)
+    if registration.username in registrations:
+        return JSONResponse({"result": "duplicate"}, status_code=409)
+    registrations.add(registration.username)
+    return JSONResponse({"result": "created"}, status_code=201)
 
 
 @app.get("/health")

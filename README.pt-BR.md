@@ -215,6 +215,29 @@ mostra os moldes de rota, o status esperado, os cabeçalhos verificados e os pon
 de caminho, consulta, cabeçalhos de entrada e comparações JSON ficam ocultos. Use nomes de rota e IDs sintéticos.
 Cada suíte admite até 256 KiB e 20 casos. Recusar retorna 130 e uma execução sem terminal interativo retorna 2.
 
+### POST controlado na demo Docker
+
+```console
+python -m trialchimp build-demo --project examples/demo_api
+python -m trialchimp test --project examples/demo_api --suite examples/suites/registrations.json --group registration --openapi examples/contracts/registrations.json
+```
+
+A prévia identifica os casos que podem modificar dados e oculta os corpos JSON.
+Digite `RUN` para iniciar uma sessão isolada e limpa. A suíte de exemplo envia
+quatro requisições na ordem do arquivo e espera HTTP 201 na criação, 409 ao
+repetir o nome e 422 para entradas ausentes ou inválidas. O nome de usuário
+deve ser uma string de 3 a 32 caracteres, distingue maiúsculas de minúsculas
+e o cadastro rejeita propriedades adicionais.
+
+Defina o corpo da requisição em `request.body` no JSON da suíte com dados
+sintéticos. O suporte se limita a `POST /registrations` na demo confiável em
+Docker. A opção `--url` não autoriza POST, mesmo em loopback. Cada corpo tem
+limite de 16 KiB, 16 níveis e 1.024 nós. O motor verifica a resposta e inspeciona
+o esquema do pedido, permitindo entradas deliberadamente inválidas. O cadastro
+em memória dura uma execução. Selecione o grupo inteiro para verificar a
+duplicidade. Reconstrua a imagem da demo confiável após atualizar o projeto.
+A atualização de segurança do HAProxy continua pendente.
+
 ### Sugestões de testes via OpenAPI
 
 ```console

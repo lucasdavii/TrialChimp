@@ -296,8 +296,9 @@ class Compiler:
         op = item.get(method.lower())
         if not isinstance(op, dict):
             raise ContractError("contract_operation")
-        only_keys(op, {"summary", "description", "operationId", "tags", "deprecated", "servers",
-                       "externalDocs", "parameters", "responses", "security"})
+        allowed = {"summary", "description", "operationId", "tags", "deprecated", "servers",
+                   "externalDocs", "parameters", "responses", "security"}
+        only_keys(op, allowed | {"requestBody"} if method == "POST" else allowed)
         if op.get("security", self.document.get("security", [])) != []:
             raise ContractError("contract_feature", "security")
         return item, op
@@ -314,6 +315,16 @@ class Compiler:
     def select(self, case):
         template, captures = self.locate(case.path)
         item, op = self.operation(template, case.method)
+        if case.method == "POST":
+            body, _ = self.resolve(op.get("requestBody"), "requestBodies")
+            only_keys(body, {"description", "required", "content"})
+            content = body.get("content")
+            if body.get("required") is not True or not isinstance(content, dict) or set(content) != {"application/json"}:
+                raise ContractError("contract_feature", "requestBody")
+            media = content["application/json"]
+            only_keys(media, {"schema", "example", "examples"})
+            # Valida o esquema, mas permite entradas negativas deliberadas.
+            self.make_validator(media.get("schema"))
         self.parameters(item, op, captures, dict(getattr(case, "query", ())), dict(getattr(case, "headers", ())))
         responses = self.responses(op)
         status = str(case.expected_status)

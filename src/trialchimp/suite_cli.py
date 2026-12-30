@@ -182,11 +182,15 @@ def prepare_suite(args, document):
     except OSError:
         raise PlanError("Cannot read the local suite file.") from None
     name, args.plan, args.selected = suite_plan(body, args.timeout, document, args.group, args.case_id)
+    require(args.project is not None or all(args.plan.cases[i].method != "POST" for i in args.selected),
+            "POST requires the trusted Docker demo via --project")
     print(f"Suite {name}. Target: {'trusted Docker demo' if args.project else 'origin supplied via --url'}.")
     for i in args.selected:
         case = args.plan.cases[i]
         route = preview_route(case.route)
         print(f"  {case.group}/{case.case_id}  {case.method} {route}  expected HTTP {case.expected_status}.")
+        if case.method == "POST":
+            print("    May modify demo data. JSON request body hidden.")
         for label, items in (("Query inputs", case.query), ("Request headers", case.headers)):
             if items:
                 print(f"    {label}: {', '.join(preview_key(key) for key, _ in items)} (values hidden)")
