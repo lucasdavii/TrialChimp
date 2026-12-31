@@ -72,6 +72,27 @@ def test_registration_contract_matches_live_demo(demo_url):
     assert document["paths"]["/registrations"] == contract["paths"]["/registrations"]
 
 
+def test_reports_follow_real_fail_fast_results(demo_url, tmp_path):
+    import json
+
+    cases = ("--case", "GET", "/health", "201", "--case", "GET", "/health", "200")
+    args = ("test", "--url", demo_url, "--on-failure", "fail-fast", *cases)
+    no_report = run_cli(*args)
+    assert no_report.returncode == 1 and not list(tmp_path.iterdir())
+    path = tmp_path / "result.json"
+    first = run_cli(*args, "--report", str(path), "--report-detail", "technical")
+    assert first.returncode == 1 and "Report saved." in first.stdout
+    data = json.loads(path.read_bytes())
+    assert data["counts"]["failed"] == data["counts"]["not_run"] == 1
+    assert data["cases"][0]["observed_http"] == 200 and data["cases"][1]["reason"] == "fail_fast"
+    assert data["cases"][0]["reason"] == "status_mismatch"
+    html = tmp_path / "result.html"
+    second = run_cli(*args, "--report", str(html))
+    assert second.returncode == 1 and "Report saved." in second.stdout
+    assert "Stopped by fail-fast." in html.read_text(encoding="utf-8")
+    assert demo_url not in path.read_text(encoding="utf-8") + html.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(("mode", "second"), [("continue", "Passed"), ("fail-fast", "Not run")])
 def test_read_only_suite_automation_without_input(demo_url, tmp_path, mode, second):
     import json

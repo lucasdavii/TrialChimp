@@ -18,7 +18,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-trialchimp = ["proxy/Dockerfile", "proxy/haproxy.cfg"]
+trialchimp = ["proxy/Dockerfile", "proxy/haproxy.cfg", "assets/trialchimp-128.png"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-markers"

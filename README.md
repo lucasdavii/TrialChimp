@@ -233,6 +233,35 @@ Ctrl+C or a requested stop exits with 130. A cancelled in-flight request has
 an unknown outcome. Fail-fast, test failures and expired budgets exit with 1.
 All passed exits with 0. Invalid input exits with 2.
 
+### Exporting test reports
+
+Generate a report only when needed. The interactive terminal offers a destination
+after execution and Docker cleanup. Press Enter to skip. In automation, provide
+a new path with `--report`:
+
+```console
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report result.json --report-detail technical
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 201 --case GET /health 200 --on-failure fail-fast --report partial.html
+```
+
+Choose `.json` for integration or `.html` for an offline report. The default
+`summary` profile shows counts, expected and observed status, and reasons for
+cases that did not run. The `technical` profile adds available evidence and
+recommendations grounded in the result. Both formats use the same model.
+Case numbers are plan positions. The report omits user-authored IDs, URLs, query
+values, headers and bodies. An unknown result stays unknown.
+
+Reports require a new destination on a local filesystem that supports hard links.
+The report is written before its final filename appears. Executed totals count
+interrupted attempts, and their outcomes remain unknown. The start time refers to
+the command. Engine duration excludes validation, confirmation and Docker startup.
+Configured HTTP expectations are shown separately from OpenAPI response validation.
+
+Export diagnostics go to stderr. A failed export preserves the terminal summary
+and original test exit code, including `0` when all tests pass. Automation that
+requires a report should choose a fresh destination and check that the file was
+created, in addition to checking the exit code.
+
 ### Controlled POST in the Docker demo
 
 ```console

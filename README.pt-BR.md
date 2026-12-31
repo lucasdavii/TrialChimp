@@ -235,6 +235,37 @@ rodaram. Ctrl+C ou uma parada solicitada sai com 130. Uma requisição cancelada
 em trânsito tem resultado desconhecido. Fail-fast, falhas e expiração saem
 com 1. Sucesso retorna 0 e entrada inválida retorna 2.
 
+### Exportação de relatórios
+
+Gere um relatório quando precisar. O terminal interativo oferece um destino
+depois da execução e da limpeza Docker. Pressione Enter para pular. Em
+automação, indique um arquivo novo com `--report`:
+
+```console
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report resultado.json --report-detail technical
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 201 --case GET /health 200 --on-failure fail-fast --report parcial.html
+```
+
+Use `.json` para integração ou `.html` para consulta offline. O perfil padrão
+`summary` mostra as contagens, o status esperado e observado e os motivos
+dos casos não executados. O perfil `technical` acrescenta evidências disponíveis
+e recomendações baseadas no resultado. Os dois formatos usam o mesmo modelo.
+Os números dos casos indicam suas posições no plano. O relatório omite IDs
+personalizados, URLs, valores de query, cabeçalhos e corpos. Um resultado
+desconhecido permanece assim.
+
+O destino precisa ser um arquivo novo em um sistema de arquivos local que
+suporte links físicos. O nome final só aparece após a gravação completa.
+O total executado inclui tentativas interrompidas, cujo desfecho permanece
+desconhecido. O horário corresponde ao início do comando. A duração do motor
+exclui a validação, a confirmação e a inicialização do Docker. O status HTTP
+configurado é apresentado separadamente da validação OpenAPI da resposta.
+
+Os diagnósticos de exportação saem em stderr. Se a exportação falhar, o código
+de saída dos testes e o resumo no terminal são preservados, inclusive o código
+`0` quando todos passam. Uma automação que depende do relatório deve usar um
+destino novo e verificar a criação do arquivo além do código de saída.
+
 ### POST controlado na demo Docker
 
 ```console

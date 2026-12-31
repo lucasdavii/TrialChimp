@@ -22,6 +22,14 @@ from trialchimp.http_client import (
 from trialchimp.interaction import failure_decision
 from trialchimp.openapi import MAX_DOCUMENT_BYTES, OpenAPIError, discover
 from trialchimp.presentation import discovery_lines, http_status, smoke_lines
+from trialchimp.report import (
+    ReportDestinationError,
+    ReportFilesystemError,
+    export_report,
+    offer_path,
+    project,
+    utc_now,
+)
 from trialchimp.smoke import (
     PlanError,
     SmokeCase,
@@ -227,7 +235,8 @@ def run_docker_command(args: argparse.Namespace) -> int:
             entered = True
             if args.command == "test":
                 test_code = execute_smoke(args.plan, url.copy_with(path="/"), proxied=True, selected=args.selected,
-                                          confirmation=args.confirmation, policy=args.on_failure)
+                                          confirmation=args.confirmation, policy=args.on_failure,
+                                          on_result=args.results.append)
                 return test_code
             if args.command == "scan":
                 args.url = url.copy_with(path="/openapi.json")
@@ -246,7 +255,9 @@ def run_docker_command(args: argparse.Namespace) -> int:
             message = "Docker operation interrupted."
             code = 130
             if args.command == "test" and not entered:
-                show_smoke(stopped_before_run(args.plan, args.selected, proxied=True))
+                result = stopped_before_run(args.plan, args.selected, proxied=True)
+                args.results.append(result)
+                show_smoke(result)
         elif cause is not None:
             message = (
                 "Docker could not access its configured credential helper. "
@@ -277,6 +288,7 @@ def scan_target(args: argparse.Namespace) -> int:
 
 def execute_smoke(
     plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None, confirmation=None, policy="continue",
+    on_result=None,
 ) -> int:
     async def execute():
         loop = asyncio.get_running_loop()
@@ -292,7 +304,9 @@ def execute_smoke(
         print(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        return show_smoke(stopped_before_run(plan, selected, proxied=proxied))
+        result = stopped_before_run(plan, selected, proxied=proxied)
+    if on_result is not None:
+        on_result(result)
     return show_smoke(result)
 
 
@@ -304,7 +318,35 @@ def show_smoke(result) -> int:
     return 0 if result.stop_reason is None and all(case.outcome == "passed" for case in result.cases) else 1
 
 
+def maybe_report(args, result, *, started_at, exit_code, document, offer):
+    try:
+        path = args.report
+        if (path is None and offer and args.on_failure == "interactive"
+                and sys.stdin.isatty() and sys.stdout.isatty()):
+            path = offer_path()
+        if path is None:
+            return
+        report = project(result, detail=args.report_detail, started_at=started_at, exit_code=exit_code,
+                         policy=args.on_failure, contract_bytes=document)
+        export_report(path, report)
+    except (KeyboardInterrupt, EOFError):
+        print("[report_cancelled] Report export cancelled.", file=sys.stderr)
+    except FileExistsError:
+        print("[report_exists] The destination already exists. Choose a new file.", file=sys.stderr)
+    except PermissionError:
+        print("[report_permission] Permission denied. Choose a writable destination.", file=sys.stderr)
+    except ReportFilesystemError:
+        print("[report_filesystem] Choose a local filesystem that supports hard links.", file=sys.stderr)
+    except ReportDestinationError:
+        print("[report_destination] Choose a valid local .json or .html path.", file=sys.stderr)
+    except (OSError, ValueError):
+        print("[report_failed] Could not write the report. Check the directory and available space.", file=sys.stderr)
+    else:
+        print("Report saved.")
+
+
 def smoke_target(args: argparse.Namespace) -> int:
+    started_at = utc_now()
     try:
         cases = tuple(
             SmokeCase(method, path, int(status) if re.fullmatch(r"[0-9]{3}", status) else 0)
@@ -324,7 +366,10 @@ def smoke_target(args: argparse.Namespace) -> int:
         args.on_failure = args.on_failure or ("interactive" if args.suite is not None else "continue")
         if args.suite is not None:
             if not prepare_suite(args, document):
-                return show_smoke(stopped_before_run(args.plan, args.selected, proxied=args.project is not None))
+                result = stopped_before_run(args.plan, args.selected, proxied=args.project is not None)
+                code = show_smoke(result)
+                maybe_report(args, result, started_at=started_at, exit_code=code, document=document, offer=False)
+                return code
         else:
             if args.group or args.case_id:
                 raise PlanError("Use --suite with --group or --case-id.")
@@ -343,12 +388,21 @@ def smoke_target(args: argparse.Namespace) -> int:
         return 2
     except KeyboardInterrupt:
         if hasattr(args, "plan"):
-            return show_smoke(stopped_before_run(args.plan, args.selected, proxied=args.project is not None))
+            result = stopped_before_run(args.plan, args.selected, proxied=args.project is not None)
+            code = show_smoke(result)
+            maybe_report(args, result, started_at=started_at, exit_code=code, document=document, offer=False)
+            return code
         print("Execution interrupted before requests were sent.", file=sys.stderr)
         return 130
+    args.results = []
     if args.project is not None:
-        return run_docker_command(args)
-    return execute_smoke(args.plan, args.url, selected=args.selected, policy=args.on_failure)
+        code = run_docker_command(args)
+    else:
+        code = execute_smoke(args.plan, args.url, selected=args.selected, policy=args.on_failure,
+                             on_result=args.results.append)
+    if args.results:
+        maybe_report(args, args.results[0], started_at=started_at, exit_code=code, document=document, offer=True)
+    return code
 
 
 def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
@@ -419,6 +473,9 @@ def main() -> int:
     smoke_parser.add_argument("--openapi", type=Path, help="Validate selected cases against a local OpenAPI JSON file")
     smoke_parser.add_argument("--on-failure", choices=("interactive", "continue", "fail-fast"),
                               help="Choose how to handle failed cases")
+    smoke_parser.add_argument("--report", type=Path, help="Write a report to a new .json or .html file")
+    smoke_parser.add_argument("--report-detail", choices=("summary", "technical"), default="summary",
+                              help="Select the detail level for the report")
 
     build_parser = subparsers.add_parser("build-demo", help="Build the trusted demo image")
     build_parser.set_defaults(func=run_docker_command)

@@ -391,8 +391,9 @@ def test_docker_interrupt_at_failure_menu_keeps_partials_and_cleans_up(monkeypat
     cases["groups"][0]["cases"][1]["expect"]["status"] = 201
     suite = tmp_path / "interrupt.json"
     suite.write_text(json.dumps(cases))
+    report_path = tmp_path / "partial.json"
     args = ["trialchimp", "test", "--project", str(DEMO), "--openapi", str(contract),
-            "--suite", str(suite), "--group", "registration"]
+            "--suite", str(suite), "--group", "registration", "--report", str(report_path)]
     monkeypatch.setattr(sys, "argv", args)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _: "RUN")
@@ -409,6 +410,11 @@ def test_docker_interrupt_at_failure_menu_keeps_partials_and_cleans_up(monkeypat
     output = capsys.readouterr().out
     assert "Case create POST: Passed" in output and "Case duplicate POST: Failed" in output
     assert "Case missing POST: Not run" in output and "Execution interrupted" in output
+    report = json.loads(report_path.read_bytes())
+    assert report["run"]["exit_code"] == 130 and report["run"]["stop_reason"] == "cancelled"
+    assert report["counts"]["passed"] == report["counts"]["failed"] == 1
+    assert report["counts"]["not_run"] == 2
+    assert "demo-user" not in report_path.read_text(encoding="utf-8")
 
 
 def session_containers(client, url):
