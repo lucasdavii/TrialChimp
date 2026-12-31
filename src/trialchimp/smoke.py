@@ -1,6 +1,7 @@
 import asyncio
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import InitVar, dataclass, field, replace
 from typing import Literal
 
@@ -17,7 +18,10 @@ from trialchimp.http_client import response_origin
 MAX_CASES = 20
 MAX_PATH_LENGTH = 1024
 RUN_SECONDS = 30
-Outcome = Literal["passed", "failed", "communication_error", "not_run", "inconclusive"]
+INVESTIGATION_SECONDS = 60
+Outcome = Literal["passed", "failed", "communication_error", "not_run", "inconclusive", "interrupted"]
+FailurePolicy = Literal["continue", "fail-fast", "interactive"]
+Decision = Literal["next", "all", "stop"]
 
 
 class PlanError(ValueError):
@@ -101,6 +105,57 @@ class SmokeResult:
     duration_seconds: float
     cases: tuple[CaseResult, ...]
     contract_mode: bool = False
+    stop_reason: str | None = None
+
+
+def case_result(plan, index, case, outcome, reason):
+    return CaseResult(index + 1, case.method, case.expected_status, outcome, reason=reason,
+                      case_id=getattr(case, "case_id", None),
+                      checked_contract=bool(plan.contracts and plan.contracts[index]))
+
+
+def stopped_before_run(plan, selected, *, proxied):
+    indices = selected if selected is not None else range(len(plan.cases))
+    cases = tuple(case_result(plan, i, plan.cases[i], "not_run", "cancelled") for i in indices)
+    return SmokeResult("docker" if proxied else "url", 0, cases, bool(plan.contracts), "cancelled")
+
+
+@dataclass
+class _Budget:
+    execution_deadline: float
+    session_deadline: float
+    investigation: float = INVESTIGATION_SECONDS
+
+    def request_timeout(self, case_timeout):
+        return min(case_timeout, min(self.execution_deadline, self.session_deadline) - time.monotonic())
+
+    def expired(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        if now >= min(self.session_deadline, self.execution_deadline):
+            return "session_expired" if self.session_deadline <= self.execution_deadline else "run_deadline"
+        return None
+
+    async def investigate(self, result, decide):
+        started = time.monotonic()
+        if reason := self.expired(started):
+            return "stop", reason
+        deadline = min(started + self.investigation, self.session_deadline)
+        try:
+            if started >= deadline:
+                raise TimeoutError
+            async with asyncio.timeout(deadline - started):
+                decision = await decide(result, deadline)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            return decision, None
+        except TimeoutError:
+            reason = "session_expired" if deadline == self.session_deadline else "investigation_deadline"
+            return "stop", reason
+        finally:
+            elapsed = max(0, time.monotonic() - started)
+            self.execution_deadline += elapsed
+            self.investigation -= elapsed
 
 
 def validate_origin(url: httpx.URL, *, proxied: bool = False) -> None:
@@ -116,6 +171,8 @@ async def run_smoke(
     plan: SmokePlan, url: httpx.URL, *, proxied: bool = False,
     transport: httpx.AsyncBaseTransport | None = None, selected: tuple[int, ...] | None = None,
     confirmation: str | None = None,
+    policy: FailurePolicy | None = None,
+    decide: Callable[[CaseResult, float], Awaitable[Decision]] | None = None,
 ) -> SmokeResult:
     validate_origin(url, proxied=proxied)
     cases = plan.cases
@@ -132,9 +189,13 @@ async def run_smoke(
                                                       for i in selected)):
         raise PlanError("Invalid suite selection.")
     writes = selected is not None and any(cases[i].method == "POST" for i in selected)
+    if policy is None:
+        policy = "interactive" if writes else "continue"
+    if policy not in ("continue", "fail-fast", "interactive") or (policy != "interactive" and decide is not None):
+        raise PlanError("Invalid failure policy.")
     lease = None
     if writes:
-        if not proxied or transport is not None or confirmation != "RUN":
+        if not proxied or transport is not None or confirmation != "RUN" or policy != "interactive":
             raise PlanError("POST requires RUN confirmation and an active trusted Docker demo session.")
         try:
             from trialchimp.docker_environment import claim_post_session
@@ -144,27 +205,63 @@ async def run_smoke(
         lease = claim_post_session(url)
         if lease is None:
             raise PlanError("POST requires an active trusted Docker demo session. No cases were sent.")
+    if policy == "interactive" and decide is None:
+        raise PlanError("Interactive failure policy requires a decision handler.")
+    session_deadline = float("inf")
+    if proxied:
+        try:
+            from trialchimp.docker_environment import demo_session_deadline
+
+            session_deadline = demo_session_deadline(url)
+        except ModuleNotFoundError:
+            pass
     started = time.monotonic()
-    deadline = started + RUN_SECONDS
+    budget = _Budget(started + RUN_SECONDS, session_deadline)
     results = []
-    if transport is None:
-        transport = httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0, http2=False)
-    async with transport:
-        for index, case in enumerate(cases, 1):
-            if selected is not None and index - 1 not in selected:
-                continue
-            if lease is not None and not lease.active:
-                raise PlanError("The trusted Docker demo session is closed.")
-            contract = plan.contracts[index - 1] if plan.contracts else None
-            timeout = min(plan.timeout, deadline - time.monotonic())
-            if timeout <= 0:
-                result = CaseResult(index, case.method, case.expected_status, "not_run", reason="run_deadline")
-            else:
-                result = await _run_case(transport, url, index, case, timeout, proxied=proxied, contract=contract)
-            if hasattr(case, "case_id"):
-                result = replace(result, case_id=case.case_id, checked_contract=bool(contract))
-            results.append(result)
-    return SmokeResult("docker" if proxied else "url", time.monotonic() - started, tuple(results), bool(plan.contracts))
+    indices = tuple(i for i in range(len(cases)) if selected is None or i in selected)
+    stop = None
+    in_flight = None
+    try:
+        if transport is None:
+            transport = httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0, http2=False)
+        async with transport:
+            for i in indices:
+                stop = "session_expired" if lease is not None and not lease.active else budget.expired()
+                if stop:
+                    break
+                case = cases[i]
+                contract = plan.contracts[i] if plan.contracts else None
+                timeout = budget.request_timeout(plan.timeout)
+                if timeout <= 0:
+                    stop = budget.expired() or "run_deadline"
+                    break
+                in_flight = i
+                result = await _run_case(transport, url, i + 1, case, timeout, proxied=proxied, contract=contract)
+                if hasattr(case, "case_id"):
+                    result = replace(result, case_id=case.case_id, checked_contract=bool(contract))
+                results.append(result)
+                in_flight = None
+                if result.outcome == "passed" or len(results) == len(indices):
+                    continue
+                if stop := budget.expired():
+                    break
+                if policy == "fail-fast":
+                    stop = "fail_fast"
+                    break
+                if policy == "interactive":
+                    choice, stop = await budget.investigate(result, decide)
+                    if choice == "all":
+                        policy = "continue"
+                    elif choice != "next":
+                        stop = stop or "user_stopped"
+                        break
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        stop = "cancelled"
+        if in_flight is not None and len(results) < len(indices) and in_flight == indices[len(results)]:
+            results.append(case_result(plan, in_flight, cases[in_flight], "interrupted", stop))
+    results.extend(case_result(plan, i, cases[i], "not_run", stop) for i in indices[len(results):])
+    return SmokeResult("docker" if proxied else "url", time.monotonic() - started,
+                       tuple(results), bool(plan.contracts), stop)
 
 
 async def _run_case(transport, url, index, case, timeout, *, proxied, contract):

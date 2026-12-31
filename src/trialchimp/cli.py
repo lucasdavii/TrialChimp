@@ -19,9 +19,17 @@ from trialchimp.http_client import (
     get_status,
     get_status_and_origin,
 )
+from trialchimp.interaction import failure_decision
 from trialchimp.openapi import MAX_DOCUMENT_BYTES, OpenAPIError, discover
 from trialchimp.presentation import discovery_lines, http_status, smoke_lines
-from trialchimp.smoke import PlanError, SmokeCase, SmokePlan, run_smoke, validate_origin
+from trialchimp.smoke import (
+    PlanError,
+    SmokeCase,
+    SmokePlan,
+    run_smoke,
+    stopped_before_run,
+    validate_origin,
+)
 from trialchimp.suite_cli import add_authoring, prepare_suite
 
 TIMEOUT_ERROR = "timeout must be a positive integer"
@@ -169,9 +177,16 @@ def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
 
 
 @contextmanager
-def docker_interrupts():
+def termination_signals(cancel=None):
+    requested = False
+
     def interrupt(signum, frame):
-        raise KeyboardInterrupt
+        nonlocal requested
+        if cancel is None:
+            raise KeyboardInterrupt
+        if not requested:
+            requested = True
+            cancel()
 
     signals = [signal.SIGTERM]
     if hasattr(signal, "SIGBREAK"):
@@ -202,14 +217,18 @@ def run_docker_command(args: argparse.Namespace) -> int:
         print("Install the TrialChimp docker extra to use Docker.", file=sys.stderr)
         return 1
 
+    entered = False
+    test_code = None
     try:
         if args.command == "build-demo":
             print(f"Built trusted demo images: {build_demo(args.project)}")
             return 0
-        with docker_interrupts(), run_demo(args.project) as url:
+        with termination_signals(), run_demo(args.project) as url:
+            entered = True
             if args.command == "test":
-                return execute_smoke(args.plan, url.copy_with(path="/"), proxied=True, selected=args.selected,
-                                     confirmation="RUN" if args.suite is not None else None)
+                test_code = execute_smoke(args.plan, url.copy_with(path="/"), proxied=True, selected=args.selected,
+                                          confirmation=args.confirmation, policy=args.on_failure)
+                return test_code
             if args.command == "scan":
                 args.url = url.copy_with(path="/openapi.json")
                 return scan(args, proxied=True)
@@ -226,6 +245,8 @@ def run_docker_command(args: argparse.Namespace) -> int:
         elif isinstance(failure, KeyboardInterrupt):
             message = "Docker operation interrupted."
             code = 130
+            if args.command == "test" and not entered:
+                show_smoke(stopped_before_run(args.plan, args.selected, proxied=True))
         elif cause is not None:
             message = (
                 "Docker could not access its configured credential helper. "
@@ -239,7 +260,7 @@ def run_docker_command(args: argparse.Namespace) -> int:
         print(message, file=sys.stderr)
         if isinstance(error, DockerSessionError):
             print(error.cleanup_failure, file=sys.stderr)
-        return code
+        return 130 if test_code == 130 else code
 
 
 def check_target(args: argparse.Namespace) -> int:
@@ -254,15 +275,33 @@ def scan_target(args: argparse.Namespace) -> int:
     return scan(args)
 
 
-def execute_smoke(plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None, confirmation=None) -> int:
+def execute_smoke(
+    plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None, confirmation=None, policy="continue",
+) -> int:
+    async def execute():
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        # O sinal agenda o cancelamento na tarefa, sem interromper o event loop.
+        with termination_signals(lambda: loop.call_soon_threadsafe(task.cancel)):
+            return await run_smoke(plan, url, proxied=proxied, selected=selected, confirmation=confirmation,
+                                   policy=policy, decide=failure_decision if policy == "interactive" else None)
+
     try:
-        result = asyncio.run(run_smoke(plan, url, proxied=proxied, selected=selected, confirmation=confirmation))
+        result = asyncio.run(execute())
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        return show_smoke(stopped_before_run(plan, selected, proxied=proxied))
+    return show_smoke(result)
+
+
+def show_smoke(result) -> int:
     for line in smoke_lines(result):
         print(line)
-    return 0 if all(case.outcome == "passed" for case in result.cases) else 1
+    if result.stop_reason in ("cancelled", "user_stopped"):
+        return 130
+    return 0 if result.stop_reason is None and all(case.outcome == "passed" for case in result.cases) else 1
 
 
 def smoke_target(args: argparse.Namespace) -> int:
@@ -281,12 +320,16 @@ def smoke_target(args: argparse.Namespace) -> int:
         if args.url is not None:
             validate_origin(args.url)
         args.selected = None
+        args.confirmation = None
+        args.on_failure = args.on_failure or ("interactive" if args.suite is not None else "continue")
         if args.suite is not None:
             if not prepare_suite(args, document):
-                return 130
+                return show_smoke(stopped_before_run(args.plan, args.selected, proxied=args.project is not None))
         else:
             if args.group or args.case_id:
                 raise PlanError("Use --suite with --group or --case-id.")
+            if args.on_failure == "interactive" and not sys.stdin.isatty():
+                raise PlanError("[suite_confirmation] An interactive terminal is required. No cases were sent.")
             args.plan = SmokePlan(cases, args.timeout, document)
     except OSError:
         print(f"{ContractError('contract_file')} No cases were sent.", file=sys.stderr)
@@ -298,9 +341,14 @@ def smoke_target(args: argparse.Namespace) -> int:
     except PlanError as error:
         print(error, file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        if hasattr(args, "plan"):
+            return show_smoke(stopped_before_run(args.plan, args.selected, proxied=args.project is not None))
+        print("Execution interrupted before requests were sent.", file=sys.stderr)
+        return 130
     if args.project is not None:
         return run_docker_command(args)
-    return execute_smoke(args.plan, args.url, selected=args.selected)
+    return execute_smoke(args.plan, args.url, selected=args.selected, policy=args.on_failure)
 
 
 def add_timeout_argument(parser: argparse.ArgumentParser) -> None:
@@ -369,6 +417,8 @@ def main() -> int:
     )
     add_timeout_argument(smoke_parser)
     smoke_parser.add_argument("--openapi", type=Path, help="Validate selected cases against a local OpenAPI JSON file")
+    smoke_parser.add_argument("--on-failure", choices=("interactive", "continue", "fail-fast"),
+                              help="Choose how to handle failed cases")
 
     build_parser = subparsers.add_parser("build-demo", help="Build the trusted demo image")
     build_parser.set_defaults(func=run_docker_command)

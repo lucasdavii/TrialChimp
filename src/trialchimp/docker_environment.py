@@ -598,8 +598,8 @@ def session_lifetime(client: docker.DockerClient, name: str):
 
 
 @contextmanager
-def _post_session(url: httpx.URL):
-    lease = _PostSession(url.copy_with(path="/"))
+def _post_session(url: httpx.URL, deadline: float = float("inf")):
+    lease = _PostSession(url.copy_with(path="/"), deadline)
     token = _active_post_session.set(lease)
     try:
         yield
@@ -611,11 +611,19 @@ def _post_session(url: httpx.URL):
 @dataclass
 class _PostSession:
     origin: httpx.URL
+    deadline: float
     active: bool = True
     used: bool = False
 
 
 _active_post_session: ContextVar[_PostSession | None] = ContextVar("demo_post_session", default=None)
+
+
+def demo_session_deadline(origin: httpx.URL) -> float:
+    lease = _active_post_session.get()
+    if lease is not None and lease.origin == origin:
+        return lease.deadline if lease.active else time.monotonic()
+    return float("inf")
 
 
 def claim_post_session(origin: httpx.URL) -> _PostSession | None:
@@ -689,5 +697,5 @@ def run_demo(project: Path):
             url = loopback_url(proxy, front, back)
             asyncio.run(wait_until_ready(url, started + STARTUP_SECONDS))
             verify_proxy_runtime(proxy, proxy_ip)
-            with _post_session(url):
+            with _post_session(url, started + RUN_SECONDS):
                 yield url

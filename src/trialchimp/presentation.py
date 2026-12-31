@@ -4,7 +4,7 @@ from collections import Counter
 from http import HTTPStatus
 
 from trialchimp.openapi import Operation
-from trialchimp.smoke import SmokeResult
+from trialchimp.smoke import CaseResult, SmokeResult
 
 
 def http_status(status: int, *, compact: bool) -> str:
@@ -17,41 +17,53 @@ def http_status(status: int, *, compact: bool) -> str:
         return label
 
 
-def smoke_lines(result: SmokeResult):
+LABELS = {
+    "passed": "Passed", "failed": "Failed", "communication_error": "Communication failure",
+    "not_run": "Not run", "inconclusive": "Inconclusive", "interrupted": "Interrupted",
+}
+REASONS = {
+    "timeout": "Request timed out.", "transport": "HTTP request failed.",
+    "proxy": "Response came from the demo proxy.", "unknown": "Response origin is undetermined.",
+    "run_deadline": "Execution time budget reached.", "fail_fast": "Stopped by fail-fast.",
+    "user_stopped": "Stopped by the user.", "cancelled": "Execution interrupted.",
+    "session_expired": "Docker session expired.", "investigation_deadline": "Investigation time budget reached.",
+}
+
+
+def case_line(case: CaseResult, *, contract_mode=False):
     from trialchimp.contract import MESSAGES, describe
 
-    labels = {
-        "passed": "Passed", "failed": "Failed", "communication_error": "Communication failure",
-        "not_run": "Not run",
-    }
-    reasons = {
-        "timeout": "Request timed out.", "transport": "HTTP request failed.",
-        "proxy": "Response came from the demo proxy.", "unknown": "Response origin is undetermined.",
-        "run_deadline": "Execution time budget reached.",
-    }
+    label = case.case_id or case.index
+    line = f"Case {label} {case.method}: {LABELS[case.outcome]}. Expected HTTP {case.expected_status}."
+    if case.observed_status is not None:
+        line += f" Observed {http_status(case.observed_status, compact=False)}."
+    if case.reason is not None:
+        message = describe(case.reason, case.rule) if case.reason in MESSAGES else REASONS[case.reason]
+        line += f" {message}"
+    if case.expected_kind is not None:
+        line += f" Expected {case.expected_kind}. Observed {case.observed_kind}."
+    if case.outcome == "interrupted":
+        line += "Request outcome is unknown."
+    if case.checked_contract or (contract_mode and case.case_id is None):
+        if case.outcome == "passed":
+            line += " Selected response contract matched."
+        elif case.outcome == "communication_error":
+            advice = "Check demo readiness and the response origin." if case.reason in ("proxy", "unknown") else (
+                "Check connectivity and the time budget."
+            )
+            line += f" [{case.reason}] Contract unverified. {advice}"
+    return line
+
+
+def smoke_lines(result: SmokeResult):
     counts = Counter(case.outcome for case in result.cases)
-    if counts["inconclusive"]:
-        labels["inconclusive"] = "Inconclusive"
     for case in result.cases:
-        label = case.case_id or case.index
-        line = f"Case {label} {case.method}: {labels[case.outcome]}. Expected HTTP {case.expected_status}."
-        if case.observed_status is not None:
-            line += f" Observed {http_status(case.observed_status, compact=False)}."
-        if case.reason is not None:
-            message = describe(case.reason, case.rule) if case.reason in MESSAGES else reasons[case.reason]
-            line += f" {message}"
-        if case.expected_kind is not None:
-            line += f" Expected {case.expected_kind}. Observed {case.observed_kind}."
-        if case.checked_contract or (result.contract_mode and case.case_id is None):
-            if case.outcome == "passed":
-                line += " Selected response contract matched."
-            elif case.reason in reasons:
-                advice = "Check connectivity and the time budget."
-                if case.reason in ("proxy", "unknown"):
-                    advice = "Check demo readiness and the response origin."
-                line += f" [{case.reason}] Contract unverified. {advice}"
-        yield line
-    yield "Summary: " + ", ".join(f"{counts[outcome]} {label.lower()}" for outcome, label in labels.items()) + "."
+        yield case_line(case, contract_mode=result.contract_mode)
+    if result.stop_reason:
+        yield f"Run ended: {REASONS[result.stop_reason]}"
+    totals = (f"{counts[outcome]} {label.lower()}" for outcome, label in LABELS.items()
+              if counts[outcome] or outcome not in ("inconclusive", "interrupted"))
+    yield "Summary: " + ", ".join(totals) + "."
 
 
 def _quoted(value: str) -> str:

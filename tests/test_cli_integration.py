@@ -72,6 +72,21 @@ def test_registration_contract_matches_live_demo(demo_url):
     assert document["paths"]["/registrations"] == contract["paths"]["/registrations"]
 
 
+@pytest.mark.parametrize(("mode", "second"), [("continue", "Passed"), ("fail-fast", "Not run")])
+def test_read_only_suite_automation_without_input(demo_url, tmp_path, mode, second):
+    import json
+
+    path = tmp_path / "automation.json"
+    cases = [{"id": name, "request": {"method": "GET", "path": "/health"}, "expect": {"status": status}}
+             for name, status in (("first", 201), ("second", 200))]
+    path.write_text(json.dumps({"schema_version": 1, "suite_id": "test-suite",
+                                "groups": [{"id": "all", "cases": cases}]}))
+    result = run_cli("test", "--url", demo_url, "--suite", str(path), "--group", "all", "--on-failure", mode)
+    assert result.returncode == 1
+    assert f"Case second GET: {second}" in result.stdout
+    assert "confirm" not in result.stdout and "Details" not in result.stdout
+
+
 def test_suite_template_confirmed_against_demo(demo_url, tmp_path, monkeypatch, capsys):
     from trialchimp import cli
 

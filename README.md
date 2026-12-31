@@ -213,6 +213,26 @@ shows endpoint templates, expected status, header checks and JSON Pointer locati
 query values, request header values and expected JSON values. Use synthetic route names and identifiers.
 Limits are 256 KiB and 20 cases per suite. Declining returns 130, and an unattended invocation returns 2.
 
+### Failure policies and partial results
+
+Use `test --on-failure interactive` in a terminal to inspect a failed result,
+continue to the next failure, run all remaining cases, or stop. Details use
+the recorded result. Each case is sent at most once. The menu appears when
+there are further cases to run. Suites default to interactive mode and require
+`RUN` in that mode. Inline `--case` runs default to `continue`.
+
+Use `--on-failure continue` or `--on-failure fail-fast` for automation with GET
+or HEAD, including authored suites. These modes never prompt. POST remains
+restricted to the trusted Docker demo in interactive mode, with `RUN`.
+
+Execution has a 30-second budget. Failure menus share a separate 60-second
+investigation budget. Both respect the time remaining on the 120-second Docker
+watchdog. An expired session ends the run without restarting it. Completed
+results are kept in the terminal summary, and cases that did not run show why.
+Ctrl+C or a requested stop exits with 130. A cancelled in-flight request has
+an unknown outcome. Fail-fast, test failures and expired budgets exit with 1.
+All passed exits with 0. Invalid input exits with 2.
+
 ### Controlled POST in the Docker demo
 
 ```console

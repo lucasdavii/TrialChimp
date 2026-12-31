@@ -217,6 +217,12 @@ def test_post_cli_blocks_manual_loopback_and_hides_confirmed_body(tmp_path, monk
     monkeypatch.setattr(sys, "argv", ["trialchimp", "test", "--url", "http://127.0.0.1:8888", *selection])
     monkeypatch.setattr("builtins.input", lambda _: pytest.fail("Prompt opened for manual loopback"))
     assert cli.main() == 2
+    assert "POST requires the trusted Docker demo" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "argv", ["trialchimp", "test", "--project", "examples/demo_api", *selection,
+                                      "--on-failure", "continue"])
+    monkeypatch.setattr(cli, "run_docker_command", lambda _: pytest.fail("Docker started in automated POST mode"))
+    assert cli.main() == 2
+    assert "POST requires the interactive failure policy" in capsys.readouterr().err
     monkeypatch.setattr(sys, "argv", ["trialchimp", "test", "--project", "examples/demo_api", *selection])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda _: "no")

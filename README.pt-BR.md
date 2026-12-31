@@ -215,6 +215,26 @@ mostra os moldes de rota, o status esperado, os cabeçalhos verificados e os pon
 de caminho, consulta, cabeçalhos de entrada e comparações JSON ficam ocultos. Use nomes de rota e IDs sintéticos.
 Cada suíte admite até 256 KiB e 20 casos. Recusar retorna 130 e uma execução sem terminal interativo retorna 2.
 
+### Políticas de falha e resultados parciais
+
+Use `test --on-failure interactive` em um terminal para consultar detalhes,
+continuar até a próxima falha, executar todos os casos restantes ou parar.
+Os detalhes vêm do resultado registrado e nenhuma requisição é repetida.
+O menu aparece se ainda houver casos a executar. Suítes usam esse modo por
+padrão e exigem `RUN`. Casos avulsos com `--case` usam `continue` por padrão.
+
+Use `--on-failure continue` ou `--on-failure fail-fast` para automatizar GET
+e HEAD, inclusive em suítes. Esses modos dispensam entrada interativa. POST
+continua exclusivo da demo Docker confiável, em modo interativo e com `RUN`.
+
+A execução tem orçamento de 30 segundos. Os menus compartilham até 60 segundos
+separados para investigação. Ambos respeitam o tempo restante do watchdog
+Docker de 120 segundos. Uma sessão expirada encerra a execução sem reinício.
+O resumo preserva resultados concluídos e informa por que os demais casos não
+rodaram. Ctrl+C ou uma parada solicitada sai com 130. Uma requisição cancelada
+em trânsito tem resultado desconhecido. Fail-fast, falhas e expiração saem
+com 1. Sucesso retorna 0 e entrada inválida retorna 2.
+
 ### POST controlado na demo Docker
 
 ```console

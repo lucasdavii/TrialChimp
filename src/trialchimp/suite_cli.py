@@ -182,8 +182,13 @@ def prepare_suite(args, document):
     except OSError:
         raise PlanError("Cannot read the local suite file.") from None
     name, args.plan, args.selected = suite_plan(body, args.timeout, document, args.group, args.case_id)
-    require(args.project is not None or all(args.plan.cases[i].method != "POST" for i in args.selected),
-            "POST requires the trusted Docker demo via --project")
+    writes = any(args.plan.cases[i].method == "POST" for i in args.selected)
+    require(not writes or args.project is not None, "POST requires the trusted Docker demo via --project")
+    require(not writes or args.on_failure == "interactive", "POST requires the interactive failure policy and RUN")
+    if args.on_failure != "interactive":
+        return True
+    if not sys.stdin.isatty():
+        raise PlanError("[suite_confirmation] An interactive terminal is required. No cases were sent.")
     print(f"Suite {name}. Target: {'trusted Docker demo' if args.project else 'origin supplied via --url'}.")
     for i in args.selected:
         case = args.plan.cases[i]
@@ -201,12 +206,12 @@ def prepare_suite(args, document):
             print(f"    Check JSON equals at {pointer} (expected value hidden)")
         if case.contract:
             print("    Check OpenAPI response contract.")
-    if not sys.stdin.isatty():
-        raise PlanError("[suite_confirmation] An interactive terminal is required. No cases were sent.")
     try:
         confirmed = input("Run these cases? Type RUN to confirm: ") == "RUN"
     except (EOFError, KeyboardInterrupt):
         confirmed = False
     if not confirmed:
         print("[suite_cancelled] Execution cancelled. No cases were sent.", file=sys.stderr)
+    else:
+        args.confirmation = "RUN"
     return confirmed

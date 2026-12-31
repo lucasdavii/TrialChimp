@@ -382,6 +382,35 @@ def test_registration_suite_is_ordered_and_disposable(monkeypatch, capsys, tmp_p
         assert resources(client) == before
 
 
+@pytest.mark.docker_e2e
+@DOCKER_E2E
+@pytest.mark.usefixtures("docker_e2e_prerequisites")
+def test_docker_interrupt_at_failure_menu_keeps_partials_and_cleans_up(monkeypatch, capsys, tmp_path):
+    contract = ROOT / "examples/contracts/registrations.json"
+    cases = json.loads((ROOT / "examples/suites/registrations.json").read_bytes())
+    cases["groups"][0]["cases"][1]["expect"]["status"] = 201
+    suite = tmp_path / "interrupt.json"
+    suite.write_text(json.dumps(cases))
+    args = ["trialchimp", "test", "--project", str(DEMO), "--openapi", str(contract),
+            "--suite", str(suite), "--group", "registration"]
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "RUN")
+
+    async def interrupt(*_):
+        signal.raise_signal(signal.SIGINT)
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(cli, "failure_decision", interrupt)
+    with closing(environment.local_client(timeout=5)) as client:
+        before = resources(client)
+        assert cli.main() == 130
+        assert resources(client) == before
+    output = capsys.readouterr().out
+    assert "Case create POST: Passed" in output and "Case duplicate POST: Failed" in output
+    assert "Case missing POST: Not run" in output and "Execution interrupted" in output
+
+
 def session_containers(client, url):
     candidates = client.containers.list(filters={"label": environment.RUN_LABEL})
     proxy = next(
@@ -608,7 +637,7 @@ for target, port, allowed in (
             assert result.exit_code == 0, result.output
             with (
                 pytest.raises(KeyboardInterrupt),
-                cli.docker_interrupts(),
+                cli.termination_signals(),
                 environment.run_demo(DEMO) as second,
             ):
                 other_api, other_proxy = session_containers(client, second)
