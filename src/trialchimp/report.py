@@ -1,6 +1,7 @@
-"""Sanitized projections and local JSON/HTML exports of one test run."""
+"""Sanitized projections and local JSON, HTML and CSV exports of one test run."""
 
 import base64
+import csv
 import errno
 import json
 import os
@@ -8,8 +9,10 @@ from collections import Counter
 from datetime import UTC, datetime
 from html import escape
 from importlib.resources import files
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unicodedata import category, normalize
 
 from trialchimp.contract import MESSAGES, RULES, TYPES
 from trialchimp.presentation import LABELS, REASONS, http_status
@@ -277,6 +280,68 @@ def render_html(report):
     )
 
 
+CSV_RUN = ("started_at_utc", "started_at_scope", "target", "duration_seconds", "duration_scope",
+           "policy", "exit_code", "stop_reason")
+CSV_CASE = ("case", "method", "outcome", "expected_http", "status_expectation_source", "observed_http", "reason")
+CSV_EVIDENCE = ("response_origin", "contract_selected", "rule", "expected_kind", "observed_kind")
+
+
+def csv_cell(value):
+    if value is None:
+        return ""
+    if type(value) is bool:
+        return "true" if value else "false"
+    if type(value) in (int, float):
+        return value
+
+    value = str(value)
+    protect = False
+    # Usa a forma normalizada só para detectar o início de uma fórmula.
+    for char in normalize("NFKC", value):
+        if char in "=+-@\t\r\n":
+            protect = True
+            break
+        if not char.isspace() and category(char) not in ("Cc", "Cf"):
+            break
+    value = "".join(
+        ascii(char)[1:-1] if category(char) in ("Cc", "Cf") and char not in "\t\r\n" else char
+        for char in value
+    )
+    return f"Text: {value}" if protect else value
+
+
+def render_csv(report):
+    technical = report["detail"] == "technical"
+    fields = (
+        "row_type", "schema_version", "detail", *CSV_RUN, "planned", "executed",
+        *(f"count_{outcome}" for outcome in LABELS), "limitations", *CSV_CASE, "diagnostic",
+    )
+    if technical:
+        fields += ("trialchimp_version", "openapi_sha256", "run_recommendation", *CSV_EVIDENCE, "recommendation")
+
+    output = StringIO(newline="")
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
+    writer.writerow(fields)
+    shared = {key: report[key] for key in ("schema_version", "detail")}
+    run = report["run"]
+    overview = {
+        **shared, "row_type": "run", **{key: run[key] for key in CSV_RUN}, **report["totals"],
+        **{f"count_{outcome}": report["counts"][outcome] for outcome in LABELS},
+        "limitations": " ".join(report["limitations"]),
+    }
+    if technical:
+        overview.update(trialchimp_version=run["trialchimp_version"], openapi_sha256=run["openapi_sha256"],
+                        run_recommendation=run["recommendation"])
+    writer.writerow(csv_cell(overview.get(field)) for field in fields)
+    for case in report["cases"]:
+        row = {**shared, "row_type": "case", **{key: case[key] for key in CSV_CASE},
+               "diagnostic": diagnostic_for(case)}
+        if technical:
+            row.update({key: case["evidence"][key] for key in CSV_EVIDENCE}, recommendation=case["recommendation"])
+        writer.writerow(csv_cell(row.get(field)) for field in fields)
+    return output.getvalue()
+
+
 class ReportFilesystemError(OSError):
     """The destination cannot publish reports through a same-volume hard link."""
 
@@ -287,18 +352,22 @@ class ReportDestinationError(ValueError):
 
 def export_report(path, report):
     extension = path.suffix.lower()
-    if (str(path).startswith(("//", "\\\\")) or extension not in (".json", ".html")
+    if (str(path).startswith(("//", "\\\\")) or extension not in (".json", ".html", ".csv")
             or (os.name == "nt" and os.path.isreserved(path.name))):
-        raise ReportDestinationError("Choose a local .json or .html destination.")
-    content = (json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-               if extension == ".json" else render_html(report))
+        raise ReportDestinationError("Choose a local .json, .html or .csv destination.")
     parent = path.parent.resolve(strict=True)
     if str(parent).startswith(("//", "\\\\")):
-        raise ReportDestinationError("Choose a local .json or .html destination.")
+        raise ReportDestinationError("Choose a local .json, .html or .csv destination.")
+    if extension == ".csv":
+        content = render_csv(report).encode("utf-8-sig")
+    elif extension == ".html":
+        content = render_html(report).encode("utf-8")
+    else:
+        content = (json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     # Grava completamente antes de disponibilizar o destino, sem substituir um arquivo existente.
     with TemporaryDirectory(dir=parent, prefix=".trialchimp-report-", ignore_cleanup_errors=True) as work:
         staged = Path(work) / "report"
-        staged.write_bytes(content.encode("utf-8"))
+        staged.write_bytes(content)
         try:
             os.link(staged, parent / path.name)
         except OSError as error:
@@ -309,7 +378,7 @@ def export_report(path, report):
 
 
 def offer_path():
-    destination = input("Save a report? Enter a new .json or .html path, or press Enter to skip: ").strip()
+    destination = input("Save a report? Enter a new .json, .html or .csv path, or press Enter to skip: ").strip()
     return Path(destination) if destination else None
 
 

@@ -244,12 +244,13 @@ automação, indique um arquivo novo com `--report`:
 ```console
 python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report resultado.json --report-detail technical
 python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 201 --case GET /health 200 --on-failure fail-fast --report parcial.html
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report resultado.csv --report-detail technical
 ```
 
-Use `.json` para integração ou `.html` para consulta offline. O perfil padrão
+Use `.json` para integração, `.html` para consulta offline ou `.csv` para planilhas. O perfil padrão
 `summary` mostra as contagens, o status esperado e observado e os motivos
 dos casos não executados. O perfil `technical` acrescenta evidências disponíveis
-e recomendações baseadas no resultado. Os dois formatos usam o mesmo modelo.
+e recomendações baseadas no resultado. Os três formatos usam o mesmo modelo.
 Os números dos casos indicam suas posições no plano. O relatório omite IDs
 personalizados, URLs, valores de query, cabeçalhos e corpos. Um resultado
 desconhecido permanece assim.
@@ -265,6 +266,38 @@ Os diagnósticos de exportação saem em stderr. Se a exportação falhar, o có
 de saída dos testes e o resumo no terminal são preservados, inclusive o código
 `0` quando todos passam. Uma automação que depende do relatório deve usar um
 destino novo e verificar a criação do arquivo além do código de saída.
+
+#### Colunas do CSV e importação em planilhas
+
+O cabeçalho tem ordem fixa de colunas em cada perfil. A primeira linha de dados
+tem `row_type=run`. As próximas têm `row_type=case` e seguem a ordem do plano.
+
+| Aplicação | Colunas |
+|---|---|
+| Todas as linhas | `row_type`, `schema_version`, `detail` |
+| Execução | `started_at_utc`, `started_at_scope`, `target`, `duration_seconds`, `duration_scope`, `policy`, `exit_code`, `stop_reason`, `planned`, `executed`, `count_<outcome>`, `limitations` |
+| Caso | `case`, `method`, `outcome`, `expected_http`, `status_expectation_source`, `observed_http`, `reason`, `diagnostic` |
+| Só no técnico, execução | `trialchimp_version`, `openapi_sha256`, `run_recommendation` |
+| Só no técnico, caso | `response_origin`, `contract_selected`, `rule`, `expected_kind`, `observed_kind`, `recommendation` |
+
+Células vazias indicam dados indisponíveis ou que não se aplicam. Use `outcome`
+e `reason` para distinguir casos não enviados de requisições interrompidas com
+desfecho desconhecido. Os booleanos do perfil técnico usam `true` ou `false`.
+
+No Excel ou no LibreOffice Calc, importe o arquivo como UTF-8 e escolha vírgula
+como separador e aspas duplas como delimitador de texto. Use a janela de
+importação se a configuração regional adotar ponto e vírgula por padrão.
+O arquivo usa UTF-8 com BOM e CRLF. A exportação coloca todas as células entre
+aspas e adiciona o prefixo `Text: ` a textos que possam ser lidos como fórmulas.
+Algumas planilhas convertem datas e números automaticamente. Importe colunas de
+identificadores e de horário UTC como texto para preservar sua representação.
+O campo `duration_seconds` usa ponto decimal (`1.234` equivale a 1,234 segundo).
+Se a configuração regional usar vírgula decimal, importe a coluna com uma
+localidade que use ponto decimal, como Inglês (Estados Unidos), ou como texto
+para preservar o valor original.
+As proteções do CSV se aplicam ao arquivo exportado com o separador e o
+delimitador indicados. Edições ou mudanças na importação podem alterar a
+interpretação das células.
 
 ### POST controlado na demo Docker
 

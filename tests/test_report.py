@@ -1,11 +1,15 @@
 import asyncio
 import base64
+import csv
 import errno
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from importlib.resources import files
+from io import StringIO
+from threading import Barrier
 from types import SimpleNamespace
 
 import httpx
@@ -71,7 +75,7 @@ def test_projection_drops_untrusted_values_and_html_escapes_text():
     assert attack not in html and "&lt;img src=&quot;" in html
 
 
-@pytest.mark.parametrize("ext", ["json", "html"])
+@pytest.mark.parametrize("ext", ["json", "html", "csv"])
 def test_exclusive_output(tmp_path, ext):
     path = tmp_path / f"result.{ext}"
     report.export_report(path, model("summary"))
@@ -79,6 +83,82 @@ def test_exclusive_output(tmp_path, ext):
     with pytest.raises(FileExistsError):
         report.export_report(path, model("technical"))
     assert path.read_bytes() == first
+
+
+@pytest.mark.parametrize("detail", ["summary", "technical"])
+def test_csv_profiles_match_json_and_html_for_partial_execution(tmp_path, detail):
+    data = model(detail)
+    for ext in ("csv", "json", "html"):
+        report.export_report(tmp_path / f"partial.{ext}", data)
+    path = tmp_path / "partial.csv"
+    assert path.read_bytes().startswith(b'\xef\xbb\xbf"row_type","schema_version","detail",')
+    assert path.read_bytes().count(b"\r\n") == 5
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        run, first, interrupted, pending = csv.DictReader(stream)
+    reference = json.loads((tmp_path / "partial.json").read_bytes())
+    assert run["row_type"] == "run" and run["detail"] == detail and run["schema_version"] == "1"
+    assert (run["planned"], run["executed"], run["exit_code"], run["stop_reason"]) == ("3", "2", "130", "cancelled")
+    assert {key: int(run[f"count_{key}"]) for key in reference["counts"]} == reference["counts"]
+    assert run["started_at_utc"] == reference["run"]["started_at_utc"]
+    assert run["duration_seconds"] == str(reference["run"]["duration_seconds"])
+    for row, case in zip((first, interrupted, pending), reference["cases"], strict=True):
+        assert row["row_type"] == "case"
+        for key in ("case", "method", "outcome", "expected_http", "status_expectation_source", "observed_http", "reason"):
+            assert row[key] == ("" if case[key] is None else str(case[key]))
+    assert "outcome is unknown" in interrupted["diagnostic"]
+    html = (tmp_path / "partial.html").read_text(encoding="utf-8")
+    assert "Outcome unknown" in html and "Not sent" in html and "201 Created" in html
+    assert "private" not in path.read_text(encoding="utf-8-sig")
+    if detail == "technical":
+        assert first["response_origin"] == "api" and first["contract_selected"] == "true"
+        assert run["openapi_sha256"] == reference["run"]["openapi_sha256"]
+        assert interrupted["recommendation"] == reference["cases"][1]["recommendation"]
+    else:
+        assert {"response_origin", "openapi_sha256", "recommendation"}.isdisjoint(first)
+
+
+@pytest.mark.parametrize("value", ["=1+1", "+1", "-1", "@item", " \tplain", "\nplain", "\rplain",
+                                   "\u00a0\ufeff\u200b＝1+1", "\x00＋1", "－1", "＠item"])
+def test_csv_protects_formula_like_text(value):
+    data = model("technical")
+    data["cases"][0]["recommendation"] = value
+    _, first, *_ = csv.DictReader(StringIO(report.render_csv(data), newline=""))
+    assert first["recommendation"].startswith("Text: ")
+    assert all(char not in first["recommendation"] for char in ("\x00", "\ufeff", "\u200b"))
+    assert first["observed_http"] == "201"
+
+
+def test_csv_round_trips_utf8_and_quotes_delimiters_and_line_breaks(tmp_path):
+    value = 'Ação, "verificação";=1+1\r\nsegunda linha'
+    data = model("summary")
+    data["limitations"] = (value,)
+    path = tmp_path / "report.CSV"
+    report.export_report(path, data)
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 4
+    assert all(None not in row for row in rows)
+    assert rows[0]["limitations"] == value
+
+
+def test_concurrent_csv_exports_only_publish_one_complete_file(tmp_path):
+    path = tmp_path / "concurrent.csv"
+    ready = Barrier(2)
+
+    def export(detail):
+        data = model(detail)
+        ready.wait(timeout=5)
+        try:
+            report.export_report(path, data)
+        except FileExistsError:
+            return None
+        return detail
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winners = [detail for detail in pool.map(export, ("summary", "technical")) if detail is not None]
+    assert len(winners) == 1
+    assert path.read_bytes() == report.render_csv(model(winners[0])).encode("utf-8-sig")
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_html_displays_http_labels_time_totals_and_distinct_absence():
@@ -167,8 +247,9 @@ def test_export_diagnostics_stay_sanitized_and_keep_test_success(error, tag, mon
     assert tag in stderr and "secret" not in stderr
 
 
-def test_write_failure_does_not_publish_incomplete_report(tmp_path, monkeypatch):
-    path = tmp_path / "result.json"
+@pytest.mark.parametrize("ext", ["json", "csv"])
+def test_write_failure_does_not_publish_incomplete_report(tmp_path, monkeypatch, ext):
+    path = tmp_path / f"result.{ext}"
     write = type(path).write_bytes
 
     def fail_after_partial_write(staged, payload):
@@ -197,8 +278,9 @@ def test_publish_conflict_preserves_file_created_by_another_writer(tmp_path, mon
 
 
 @pytest.mark.parametrize("code", [0, 1, 130])
-def test_report_failure_does_not_replace_execution_exit(monkeypatch, tmp_path, capsys, code):
-    destination = tmp_path / "existing.json"
+@pytest.mark.parametrize("ext", ["json", "csv"])
+def test_report_failure_does_not_replace_execution_exit(monkeypatch, tmp_path, capsys, code, ext):
+    destination = tmp_path / f"existing.{ext}"
     destination.write_bytes(b"preserved")
 
     def run(*_, on_result, **__):

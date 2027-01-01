@@ -1,3 +1,4 @@
+import csv
 import re
 import socket
 import subprocess
@@ -91,6 +92,27 @@ def test_reports_follow_real_fail_fast_results(demo_url, tmp_path):
     assert second.returncode == 1 and "Report saved." in second.stdout
     assert "Stopped by fail-fast." in html.read_text(encoding="utf-8")
     assert demo_url not in path.read_text(encoding="utf-8") + html.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("detail", ["summary", "technical"])
+def test_csv_export_preserves_real_partial_results_and_existing_file(demo_url, tmp_path, detail):
+    path = tmp_path / "partial.csv"
+    args = ("test", "--url", demo_url, "--on-failure", "fail-fast", "--case", "GET", "/health", "200",
+            "--case", "GET", "/health", "201", "--case", "GET", "/health", "200",
+            "--report", str(path), "--report-detail", detail)
+    result = run_cli(*args)
+    assert result.returncode == 1 and result.stderr == "" and "Report saved." in result.stdout
+    first = path.read_bytes()
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        run, passed, failed, pending = csv.DictReader(stream)
+    assert (run["planned"], run["executed"], run["stop_reason"]) == ("3", "2", "fail_fast")
+    assert (passed["outcome"], passed["observed_http"]) == ("passed", "200")
+    assert (failed["outcome"], failed["expected_http"], failed["observed_http"]) == ("failed", "201", "200")
+    assert (pending["outcome"], pending["observed_http"], pending["reason"]) == ("not_run", "", "fail_fast")
+    assert demo_url.encode() not in first and b"/health" not in first
+    collision = run_cli("test", "--url", demo_url, "--case", "GET", "/health", "200", "--report", str(path))
+    assert collision.returncode == 0 and "[report_exists]" in collision.stderr
+    assert path.read_bytes() == first and list(tmp_path.iterdir()) == [path]
 
 
 @pytest.mark.parametrize(("mode", "second"), [("continue", "Passed"), ("fail-fast", "Not run")])

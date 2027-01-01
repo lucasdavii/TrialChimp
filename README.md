@@ -242,12 +242,13 @@ a new path with `--report`:
 ```console
 python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report result.json --report-detail technical
 python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 201 --case GET /health 200 --on-failure fail-fast --report partial.html
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report result.csv --report-detail technical
 ```
 
-Choose `.json` for integration or `.html` for an offline report. The default
+Choose `.json` for integration, `.html` for an offline report or `.csv` for spreadsheets. The default
 `summary` profile shows counts, expected and observed status, and reasons for
 cases that did not run. The `technical` profile adds available evidence and
-recommendations grounded in the result. Both formats use the same model.
+recommendations grounded in the result. All three formats use the same model.
 Case numbers are plan positions. The report omits user-authored IDs, URLs, query
 values, headers and bodies. An unknown result stays unknown.
 
@@ -261,6 +262,35 @@ Export diagnostics go to stderr. A failed export preserves the terminal summary
 and original test exit code, including `0` when all tests pass. Automation that
 requires a report should choose a fresh destination and check that the file was
 created, in addition to checking the exit code.
+
+#### CSV columns and spreadsheet import
+
+The header has a fixed column order for each profile. The first data row has
+`row_type=run`. Subsequent rows have `row_type=case` in plan order.
+
+| Applies to | Columns |
+|---|---|
+| All rows | `row_type`, `schema_version`, `detail` |
+| Run | `started_at_utc`, `started_at_scope`, `target`, `duration_seconds`, `duration_scope`, `policy`, `exit_code`, `stop_reason`, `planned`, `executed`, `count_<outcome>`, `limitations` |
+| Case | `case`, `method`, `outcome`, `expected_http`, `status_expectation_source`, `observed_http`, `reason`, `diagnostic` |
+| Technical only, run | `trialchimp_version`, `openapi_sha256`, `run_recommendation` |
+| Technical only, case | `response_origin`, `contract_selected`, `rule`, `expected_kind`, `observed_kind`, `recommendation` |
+
+Blank cells indicate unavailable or inapplicable data. Use `outcome` and
+`reason` to distinguish cases that were never sent from interrupted requests
+whose outcome is unknown. Technical booleans are written as `true` or `false`.
+
+Import the file as UTF-8 in Excel or LibreOffice Calc and select comma as the
+delimiter and double quote as the text qualifier. Use the import dialog if your
+regional settings default to a semicolon. Files use UTF-8 with BOM and CRLF.
+The exporter quotes all cells and prefixes formula-like text with `Text: `.
+Some spreadsheet importers infer dates and numbers. Import identifier and UTC
+timestamp columns as text to preserve their representation. The
+`duration_seconds` column uses a decimal point (`1.234` means 1.234 seconds).
+If your locale uses a decimal comma, import that column with a decimal-point
+locale such as English (US), or import it as text to preserve the original value.
+The CSV safeguards apply to the exported file with the documented delimiter and quote settings.
+Editing the file or changing the import settings can change how cells are interpreted.
 
 ### Controlled POST in the Docker demo
 
