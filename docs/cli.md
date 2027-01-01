@@ -190,7 +190,7 @@ body is limited to 16 KiB, 16 levels and 1,024 nodes. The contract checks
 the response and inspects the request schema while allowing deliberately invalid
 inputs. The in-memory registry lasts for one execution; run the entire group to
 exercise the duplicate case. Rebuild the trusted demo image after updating.
-The HAProxy security update remains pending.
+See the [Docker guide](docker-and-validation.md#haproxy-security-update) for the pinned HAProxy image and its limitations.
 
 ### OpenAPI test suggestions
 

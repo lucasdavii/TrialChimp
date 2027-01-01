@@ -545,8 +545,11 @@ def test_docker_http_fidelity_timeout_and_unavailable_services():
             proxy_metrics = environment.verify_proxy_runtime(proxy, front)
             version = proxy.exec_run(["haproxy", "-v"], user=environment.USER)
             assert version.exit_code == 0
+            version_line = version.output.decode().splitlines()[0]
+            product, label, build, *_ = version_line.split()
+            assert (product, label, build.split("-", 1)[0]) == ("HAProxy", "version", "3.2.31")
             print(
-                f"{version.output.decode().splitlines()[0]}\n"
+                f"{version_line}\n"
                 f"Host loopback confirmed; {len(addresses)} non-loopback address(es) refused; "
                 f"proxy CPU={proxy_metrics['cpu.max']}, memory={proxy_metrics['memory.max']}, "
                 f"PIDs={proxy_metrics['pids.max']}, forwarding={proxy_metrics['forwarding']}."

@@ -50,4 +50,4 @@ python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --r
 
 ## Project status
 
-TrialChimp v0.2 is an experimental portfolio project for learning and local testing. It is unsuitable for production. The HAProxy security update remains pending. See [validated environments and limitations](docs/docker-and-validation.md#v02-acceptance). TrialChimp has no open-source license at this time. [Third-party components](THIRD_PARTY.md) retain their own license terms.
+TrialChimp is an experimental portfolio project for learning and local testing. It is unsuitable for production. See [validated environments, security updates, and limitations](docs/docker-and-validation.md). TrialChimp has no open-source license at this time. [Third-party components](THIRD_PARTY.md) retain their own license terms.

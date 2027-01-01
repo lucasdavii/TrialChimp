@@ -12,8 +12,9 @@ versão estável. No Windows, o TrialChimp usa o endpoint Linux local do
 Docker Desktop. A aceitação foi validada no Windows x86-64 com Docker
 Desktop e Engine 29.10.2. Outras plataformas ficam fora do ambiente validado.
 
-A imagem oficial do HAProxy permanece fixada na versão 3.2.29. Sua atualização
-de segurança está pendente. Este fluxo destina-se à demonstração local.
+A base oficial do HAProxy está fixada em `3.2.31-trixie` por digest. Reconstrua
+as imagens confiáveis antes de usar a demonstração local. Este fluxo é
+inadequado para produção.
 
 ```bash
 python -m pip install -e ".[dev,docker]"
@@ -151,8 +152,29 @@ try {
 - O GitHub Actions aprovou os testes unitários e de integração CLI/HTTP
   no Windows e no Linux nesse commit. [Execução da CI](https://github.com/lucasdavii/TrialChimp/actions/runs/53089113185)
 - A versão mínima do Engine é um pré-requisito. A evidência de aceitação
-  Docker vale para o ambiente acima. A atualização de segurança do HAProxy
-  continua pendente, independentemente do resultado funcional. Os formatos
+  Docker vale para o ambiente acima e para o HAProxy 3.2.29 fixado anteriormente.
+  A atualização descrita abaixo vale para a árvore em desenvolvimento. Os formatos
   de relatório foram verificados por testes automatizados, e os PDFs foram
   revisados visualmente em tela. Importação nativa no Excel e no LibreOffice
   e impressão física continuam sem validação.
+
+## Atualização de segurança do HAProxy
+
+O [Dockerfile do proxy](../src/trialchimp/proxy/Dockerfile) fixa a imagem oficial
+`3.2.31-trixie` no índice
+`sha256:8c2b495613c8d6181021046ed1d4601f1b0639706d83fbe3d90d77cac09ddd6a`.
+O manifesto `linux/amd64` é
+`sha256:bee56650fc47aeaac2b06fca04efb31ed5ee76f67e0239f8751a8aa7e773d52c`.
+O [boletim do fornecedor](https://cdn.haproxy.com/blog/december-2026-cve-security-bulletin-2)
+indica a 3.2.31 como corrigida para CVE-2026-158615 e a 3.2.30 como corrigida
+para os problemas de QUIC do boletim. HTTP/2 e QUIC continuam fora do fluxo
+suportado pelo proxy. A atualização atende às versões indicadas nesse boletim.
+A aceitação funcional não comprova ausência de vulnerabilidades na imagem ou
+nas suas dependências. Acompanhe os riscos residuais em
+[Componentes de terceiros](../THIRD_PARTY.md).
+
+A imagem atualizada passou nos 12 Docker E2E em Windows x86-64 com Docker
+Desktop e Engine Linux 29.10.2. O proxy em execução informou
+`3.2.31-75b34d3`. Os testes verificaram publicação apenas em loopback,
+proteções em execução, comportamento HTTP e limpeza das sessões. Nenhum
+contêiner ou rede de sessão do TrialChimp permaneceu após a execução.

@@ -6,7 +6,7 @@ requires-python = ">=3.13"
 dependencies = ["httpx>=0.28,<1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "trialchimp[contract,pdf]", "pypdf>=6.21.4,<7"]
+dev = ["pytest>=9.2.0", "trialchimp[contract,pdf]", "pypdf>=7.2.0,<8"]
 contract = ["jsonschema>=4.26,<5"]
 docker = ["docker>=7.1,<8"]
 pdf = ["reportlab==5.2.0"]

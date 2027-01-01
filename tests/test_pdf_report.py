@@ -38,9 +38,9 @@ def test_pypdf_dev_requirement_rejects_affected_versions():
     with pyproject.open("rb") as stream:
         dependencies = tomllib.load(stream)["project"]["optional-dependencies"]["dev"]
     pypdf = next(req for req in map(Requirement, dependencies) if req.name == "pypdf")
-    assert "6.21.3" not in pypdf.specifier
-    assert "6.21.4" in pypdf.specifier
-    assert "7.0" not in pypdf.specifier
+    assert "7.1.1" not in pypdf.specifier
+    assert "7.2.0" in pypdf.specifier
+    assert "8.0" not in pypdf.specifier
 
 
 @pytest.mark.parametrize("detail", ["summary", "technical"])

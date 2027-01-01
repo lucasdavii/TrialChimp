@@ -193,7 +193,7 @@ limite de 16 KiB, 16 níveis e 1.024 nós. O motor verifica a resposta e inspeci
 o esquema do pedido, permitindo entradas deliberadamente inválidas. O cadastro
 em memória dura uma execução. Selecione o grupo inteiro para verificar a
 duplicidade. Reconstrua a imagem da demo confiável após atualizar o projeto.
-A atualização de segurança do HAProxy continua pendente.
+Consulte o [guia do Docker](docker-and-validation.pt-BR.md#atualização-de-segurança-do-haproxy) para a imagem fixada do HAProxy e suas limitações.
 
 ### Sugestões de testes via OpenAPI
 

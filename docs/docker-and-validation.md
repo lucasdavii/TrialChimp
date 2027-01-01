@@ -12,7 +12,9 @@ stable version. On Windows, TrialChimp uses Docker Desktop's local Linux
 endpoint. Acceptance was tested on Windows x86-64 with Docker Desktop and
 Engine 29.10.2. Other platforms are outside the validated environment.
 
-The official HAProxy image remains pinned at 3.2.29. Its security update is pending. This workflow is for local demonstration.
+The official HAProxy base is pinned to `3.2.31-trixie` by digest. Rebuild the
+trusted images before running the local demonstration. This workflow is
+unsuitable for production.
 
 ```bash
 python -m pip install -e ".[dev,docker]"
@@ -145,7 +147,28 @@ try {
 - GitHub Actions passed unit and CLI/HTTP integration tests on Windows and
   Linux for that commit. [CI run](https://github.com/lucasdavii/TrialChimp/actions/runs/53089113185)
 - The minimum Engine version is a prerequisite. The Docker acceptance evidence
-  applies to the environment above. The HAProxy security update remains
-  pending, independently of the functional results. The report formats were
+  applies to the environment above and to the previously pinned HAProxy 3.2.29.
+  The update described below applies to the development tree. The report formats were
   verified programmatically and the PDFs were visually reviewed on screen.
   Native Excel and LibreOffice import and physical printing remain unverified.
+
+## HAProxy security update
+
+The [proxy Dockerfile](../src/trialchimp/proxy/Dockerfile) pins the official
+`3.2.31-trixie` image to index
+`sha256:8c2b495613c8d6181021046ed1d4601f1b0639706d83fbe3d90d77cac09ddd6a`.
+The `linux/amd64` manifest is
+`sha256:bee56650fc47aeaac2b06fca04efb31ed5ee76f67e0239f8751a8aa7e773d52c`.
+The [vendor bulletin](https://cdn.haproxy.com/blog/december-2026-cve-security-bulletin-2)
+lists 3.2.31 as fixed for CVE-2026-158615 and 3.2.30 as fixed for the QUIC issues
+covered by that bulletin. HTTP/2 and QUIC remain outside the supported proxy
+workflow. This update addresses that bulletin's listed version requirements.
+Functional acceptance does not establish the absence of vulnerabilities in
+the image or its dependencies. Track residual dependencies in
+[Third-party components](../THIRD_PARTY.md).
+
+The updated image passed all 12 Docker E2E tests on Windows x86-64 with
+Docker Desktop and Linux Engine 29.10.2. The running proxy reported
+`3.2.31-75b34d3`. The tests verified loopback-only publication, runtime
+protections, HTTP behavior and session cleanup. No TrialChimp session containers
+or networks remained after the run.

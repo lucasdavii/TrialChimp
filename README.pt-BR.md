@@ -50,4 +50,4 @@ python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --r
 
 ## Estado do projeto
 
-O TrialChimp v0.2 é um projeto experimental de portfólio para aprendizado e testes locais. Seu uso em produção é inadequado. A atualização de segurança do HAProxy permanece pendente. Consulte os [ambientes validados e suas limitações](docs/docker-and-validation.pt-BR.md#aceitação-da-v02). O TrialChimp ainda não adota uma licença de código aberto. Os [componentes de terceiros](THIRD_PARTY.md) mantêm os termos de suas respectivas licenças.
+O TrialChimp é um projeto experimental de portfólio para aprendizado e testes locais. Seu uso em produção é inadequado. Consulte os [ambientes validados, atualizações de segurança e limitações](docs/docker-and-validation.pt-BR.md). O TrialChimp ainda não adota uma licença de código aberto. Os [componentes de terceiros](THIRD_PARTY.md) mantêm os termos de suas respectivas licenças.
