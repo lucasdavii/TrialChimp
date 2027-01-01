@@ -1,6 +1,6 @@
 [project]
 name = "trialchimp"
-version = "0.1.1"
+version = "0.2.0"
 description = "API testing and reliability toolkit"
 requires-python = ">=3.13"
 dependencies = ["httpx>=0.28,<1"]
