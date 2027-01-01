@@ -20,6 +20,13 @@ das faixas do ambiente local pode alterar o conjunto instalado.
 | PSF, conforme metadados | pywin32. A distribuição inclui avisos por componente. |
 | MIT, para o backend de build | Setuptools |
 | MIT, para o extra `contract` | jsonschema, attrs, jsonschema-specifications, referencing, rpds-py |
+| BSD-3-Clause, para o extra `pdf` | [ReportLab](https://pypi.org/project/reportlab/5.2.0/) 5.2.0. A wheel inclui o texto de licença. |
+| MIT-CMU, dependência transitiva do extra `pdf` | [Pillow](https://pypi.org/project/Pillow/) 13.0.0 no ambiente verificado. Consulte os avisos de componentes incluídos na wheel. |
+| BSD-3-Clause, para os testes de PDF | [pypdf](https://pypi.org/project/pypdf/) ≥6.21.4 e <7. O mínimo inclui a correção da [CVE-2026-119203](https://github.com/advisories/GHSA-5849-834g-hvw5). |
+
+O extra `pdf` também usa charset-normalizer, listado na tabela. O renderizador
+usa o PNG do produto já empacotado e as fontes PDF padrão, sem redistribuir
+arquivos de fonte adicionais.
 
 ## Bases Docker
 

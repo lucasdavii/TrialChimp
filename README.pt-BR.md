@@ -247,10 +247,11 @@ python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 201 --c
 python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report resultado.csv --report-detail technical
 ```
 
-Use `.json` para integração, `.html` para consulta offline ou `.csv` para planilhas. O perfil padrão
+Use `.json` para integração, `.html` para consulta offline, `.csv` para planilhas
+ou `.pdf` para compartilhamento e impressão. O perfil padrão
 `summary` mostra as contagens, o status esperado e observado e os motivos
 dos casos não executados. O perfil `technical` acrescenta evidências disponíveis
-e recomendações baseadas no resultado. Os três formatos usam o mesmo modelo.
+e recomendações baseadas no resultado. Os quatro formatos usam o mesmo modelo.
 Os números dos casos indicam suas posições no plano. O relatório omite IDs
 personalizados, URLs, valores de query, cabeçalhos e corpos. Um resultado
 desconhecido permanece assim.
@@ -298,6 +299,23 @@ para preservar o valor original.
 As proteções do CSV se aplicam ao arquivo exportado com o separador e o
 delimitador indicados. Edições ou mudanças na importação podem alterar a
 interpretação das células.
+
+#### PDF para compartilhamento e impressão
+
+Instale a dependência opcional de PDF a partir da raiz do repositório:
+
+```console
+python -m pip install -e ".[pdf]"
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report resultado.pdf --report-detail technical
+```
+
+Omita `--report-detail` para o perfil resumido. O PDF usa páginas A4, repete o
+cabeçalho da tabela nas páginas seguintes e distingue tentativas interrompidas
+de casos não iniciados. A geração é local, sem navegador ou recursos externos.
+Se a dependência estiver indisponível, a exportação informa o problema em
+stderr e preserva o código de saída dos testes. O PDF usa texto selecionável
+e estados identificados por palavras. A conformidade com PDF/A ou PDF/UA não
+foi certificada.
 
 ### POST controlado na demo Docker
 

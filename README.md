@@ -245,10 +245,11 @@ python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 201 --c
 python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report result.csv --report-detail technical
 ```
 
-Choose `.json` for integration, `.html` for an offline report or `.csv` for spreadsheets. The default
+Choose `.json` for integration, `.html` for offline browsing, `.csv` for spreadsheets,
+or `.pdf` for sharing and printing. The default
 `summary` profile shows counts, expected and observed status, and reasons for
 cases that did not run. The `technical` profile adds available evidence and
-recommendations grounded in the result. All three formats use the same model.
+recommendations grounded in the result. All four formats use the same model.
 Case numbers are plan positions. The report omits user-authored IDs, URLs, query
 values, headers and bodies. An unknown result stays unknown.
 
@@ -291,6 +292,22 @@ If your locale uses a decimal comma, import that column with a decimal-point
 locale such as English (US), or import it as text to preserve the original value.
 The CSV safeguards apply to the exported file with the documented delimiter and quote settings.
 Editing the file or changing the import settings can change how cells are interpreted.
+
+#### PDF for sharing and printing
+
+Install the optional PDF dependency from the repository root:
+
+```console
+python -m pip install -e ".[pdf]"
+python -m trialchimp test --url http://127.0.0.1:8000 --case GET /health 200 --report result.pdf --report-detail technical
+```
+
+Omit `--report-detail` for the summary. The PDF uses A4 pages, repeats the case
+table header on subsequent pages, and labels interrupted attempts and unstarted
+cases separately. It is generated locally without a browser or external
+resources. If the PDF dependency is unavailable, the export reports the problem
+on stderr and preserves the test exit code. The PDF contains selectable text
+and readable status labels. It does not claim PDF/A or PDF/UA conformance.
 
 ### Controlled POST in the Docker demo
 

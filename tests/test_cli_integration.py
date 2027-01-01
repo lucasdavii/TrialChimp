@@ -115,6 +115,21 @@ def test_csv_export_preserves_real_partial_results_and_existing_file(demo_url, t
     assert path.read_bytes() == first and list(tmp_path.iterdir()) == [path]
 
 
+def test_pdf_export_preserves_live_fail_fast_results(demo_url, tmp_path):
+    from pypdf import PdfReader
+
+    path = tmp_path / "partial.pdf"
+    result = run_cli("test", "--url", demo_url, "--on-failure", "fail-fast",
+                     "--case", "GET", "/health", "201", "--case", "GET", "/health", "200",
+                     "--report", str(path), "--report-detail", "technical")
+    assert result.returncode == 1 and result.stderr == "" and "Report saved." in result.stdout
+    text = " ".join(" ".join(page.extract_text().split()) for page in PdfReader(path, strict=True).pages)
+    assert "Planned: 2" in text and "Executed: 1" in text and "Exit code: 1" in text
+    assert "GET Failed 201 Created 200 OK" in text and "GET Not run 200 OK Not sent" in text
+    assert "Compare 200 OK with 201 Created" in text
+    assert demo_url not in text and "/health" not in text
+
+
 @pytest.mark.parametrize(("mode", "second"), [("continue", "Passed"), ("fail-fast", "Not run")])
 def test_read_only_suite_automation_without_input(demo_url, tmp_path, mode, second):
     import json

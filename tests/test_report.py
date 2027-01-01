@@ -75,7 +75,7 @@ def test_projection_drops_untrusted_values_and_html_escapes_text():
     assert attack not in html and "&lt;img src=&quot;" in html
 
 
-@pytest.mark.parametrize("ext", ["json", "html", "csv"])
+@pytest.mark.parametrize("ext", ["json", "html", "csv", "pdf"])
 def test_exclusive_output(tmp_path, ext):
     path = tmp_path / f"result.{ext}"
     report.export_report(path, model("summary"))
@@ -247,7 +247,7 @@ def test_export_diagnostics_stay_sanitized_and_keep_test_success(error, tag, mon
     assert tag in stderr and "secret" not in stderr
 
 
-@pytest.mark.parametrize("ext", ["json", "csv"])
+@pytest.mark.parametrize("ext", ["json", "csv", "pdf"])
 def test_write_failure_does_not_publish_incomplete_report(tmp_path, monkeypatch, ext):
     path = tmp_path / f"result.{ext}"
     write = type(path).write_bytes
@@ -278,7 +278,7 @@ def test_publish_conflict_preserves_file_created_by_another_writer(tmp_path, mon
 
 
 @pytest.mark.parametrize("code", [0, 1, 130])
-@pytest.mark.parametrize("ext", ["json", "csv"])
+@pytest.mark.parametrize("ext", ["json", "csv", "pdf"])
 def test_report_failure_does_not_replace_execution_exit(monkeypatch, tmp_path, capsys, code, ext):
     destination = tmp_path / f"existing.{ext}"
     destination.write_bytes(b"preserved")

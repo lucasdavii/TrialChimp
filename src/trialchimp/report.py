@@ -1,4 +1,4 @@
-"""Sanitized projections and local JSON, HTML and CSV exports of one test run."""
+"""Sanitized projections and local exports of one test run."""
 
 import base64
 import csv
@@ -284,6 +284,7 @@ CSV_RUN = ("started_at_utc", "started_at_scope", "target", "duration_seconds", "
            "policy", "exit_code", "stop_reason")
 CSV_CASE = ("case", "method", "outcome", "expected_http", "status_expectation_source", "observed_http", "reason")
 CSV_EVIDENCE = ("response_origin", "contract_selected", "rule", "expected_kind", "observed_kind")
+REPORT_EXTENSIONS = (".json", ".html", ".csv", ".pdf")
 
 
 def csv_cell(value):
@@ -350,15 +351,35 @@ class ReportDestinationError(ValueError):
     """The report destination is not a supported local path."""
 
 
+class ReportPdfUnavailableError(ValueError):
+    """The optional PDF backend could not be imported."""
+
+
+class ReportRenderError(ValueError):
+    """The report could not be rendered."""
+
+
 def export_report(path, report):
     extension = path.suffix.lower()
-    if (str(path).startswith(("//", "\\\\")) or extension not in (".json", ".html", ".csv")
+    if (str(path).startswith(("//", "\\\\")) or extension not in REPORT_EXTENSIONS
             or (os.name == "nt" and os.path.isreserved(path.name))):
-        raise ReportDestinationError("Choose a local .json, .html or .csv destination.")
+        raise ReportDestinationError("Choose a local .json, .html, .csv or .pdf destination.")
     parent = path.parent.resolve(strict=True)
     if str(parent).startswith(("//", "\\\\")):
-        raise ReportDestinationError("Choose a local .json, .html or .csv destination.")
-    if extension == ".csv":
+        raise ReportDestinationError("Choose a local .json, .html, .csv or .pdf destination.")
+    if extension == ".pdf":
+        try:
+            try:
+                from trialchimp.pdf_report import render_pdf
+            except ImportError as error:
+                raise ReportPdfUnavailableError("The PDF dependency could not be loaded.") from error
+            content = render_pdf(report)
+        except ReportPdfUnavailableError:
+            raise
+        except Exception as error:
+            # Falhas do renderizador não devem substituir o resultado dos testes.
+            raise ReportRenderError("PDF rendering failed.") from error
+    elif extension == ".csv":
         content = render_csv(report).encode("utf-8-sig")
     elif extension == ".html":
         content = render_html(report).encode("utf-8")
@@ -378,7 +399,7 @@ def export_report(path, report):
 
 
 def offer_path():
-    destination = input("Save a report? Enter a new .json, .html or .csv path, or press Enter to skip: ").strip()
+    destination = input("Save a report? Enter a new .json, .html, .csv or .pdf path, or press Enter to skip: ").strip()
     return Path(destination) if destination else None
 
 

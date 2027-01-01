@@ -25,6 +25,8 @@ from trialchimp.presentation import discovery_lines, http_status, smoke_lines
 from trialchimp.report import (
     ReportDestinationError,
     ReportFilesystemError,
+    ReportPdfUnavailableError,
+    ReportRenderError,
     export_report,
     offer_path,
     project,
@@ -338,7 +340,13 @@ def maybe_report(args, result, *, started_at, exit_code, document, offer):
     except ReportFilesystemError:
         print("[report_filesystem] Choose a local filesystem that supports hard links.", file=sys.stderr)
     except ReportDestinationError:
-        print("[report_destination] Choose a valid local .json, .html or .csv path.", file=sys.stderr)
+        print("[report_destination] Choose a valid local .json, .html, .csv or .pdf path.", file=sys.stderr)
+    except ReportPdfUnavailableError:
+        print('[report_pdf_unavailable] Install the PDF extra with python -m pip install -e ".[pdf]".',
+              file=sys.stderr)
+    except ReportRenderError:
+        print("[report_render] Could not render the PDF. Choose another format to export the results.",
+              file=sys.stderr)
     except (OSError, ValueError):
         print("[report_failed] Could not write the report. Check the directory and available space.", file=sys.stderr)
     else:
@@ -473,7 +481,7 @@ def main() -> int:
     smoke_parser.add_argument("--openapi", type=Path, help="Validate selected cases against a local OpenAPI JSON file")
     smoke_parser.add_argument("--on-failure", choices=("interactive", "continue", "fail-fast"),
                               help="Choose how to handle failed cases")
-    smoke_parser.add_argument("--report", type=Path, help="Write a report to a new .json, .html or .csv file")
+    smoke_parser.add_argument("--report", type=Path, help="Write a report to a new .json, .html, .csv or .pdf file")
     smoke_parser.add_argument("--report-detail", choices=("summary", "technical"), default="summary",
                               help="Select the detail level for the report")
 
