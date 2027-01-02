@@ -76,6 +76,38 @@ não exibe a URL nem o corpo da resposta.
 | `1` | Falha HTTP ou de comunicação, documento OpenAPI inválido ou falha na operação Docker |
 | `2` | Argumentos inválidos ou ausentes |
 
+### Autenticação interativa de APIs
+
+Use `--auth bearer` ou `--auth api-key` com uma URL HTTPS direta. Substitua os
+endereços de exemplo por uma API que você tenha autorização para testar.
+
+```console
+python -m trialchimp check --url https://qa.example.com/health --auth bearer
+python -m trialchimp test --url https://qa.example.com --case GET /health 200 --auth api-key
+```
+
+Digite a credencial na solicitação sem eco. Bearer usa `Authorization` e API
+Key usa `X-API-Key`. A credencial só é usada durante esse comando. O terminal
+precisa oferecer entrada sem eco. O comando é interrompido se não puder
+solicitar a credencial com segurança. Mantenha segredos fora de argumentos,
+URLs, arquivos de suíte e relatórios.
+
+A autenticação é limitada a `check --url` e `test --url`. O esquema HTTPS,
+o host normalizado e a porta efetiva precisam corresponder à origem selecionada.
+A verificação do certificado permanece ativa e redirecionamentos não são
+seguidos. A demo Docker, a descoberta e a execução não interativa não usam
+credenciais de API. As suítes mantêm as regras de seleção e confirmação.
+Contratos de resposta continuam no subconjunto OpenAPI atual. A opção não
+interpreta esquemas de segurança do OpenAPI.
+
+`check` mostra HTTP 401 ou 403 quando recebido e retorna código 1. Em `test`,
+cada caso continua comparando o status observado com o esperado configurado.
+Entrada de autenticação inválida retorna 2, e interrupção retorna 130.
+Se o transporte autenticado falhar ao abrir, nenhuma requisição é enviada.
+Uma falha de encerramento preserva o status HTTP observado ou os casos
+concluídos. Ambas são informadas sem detalhes da conexão e retornam 1.
+Interrupção ou parada solicitada pelo usuário mantém o código 130.
+
 ### Testes de fumaça
 
 Com a demo local em execução, selecione o método, caminho e status esperado de cada caso:

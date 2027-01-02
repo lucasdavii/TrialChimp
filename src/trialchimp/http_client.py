@@ -1,14 +1,23 @@
 import asyncio
 import zlib
+from contextlib import nullcontext
 
 import httpx
 
+from trialchimp.auth import AuthError, RequestAuth
 from trialchimp.openapi import MAX_DOCUMENT_BYTES
 
 
 class DocumentFetchError(ValueError):
     def __init__(self, message: str, *, status: int | None = None):
         super().__init__(message)
+        self.status = status
+
+
+class AuthTransportError(httpx.RequestError):
+    def __init__(self, code: str, *, status: int | None = None):
+        super().__init__(code)
+        self.code = code
         self.status = status
 
 
@@ -76,27 +85,48 @@ def response_origin(headers: httpx.Headers) -> str | None:
 
 
 def get_status(
-    url: httpx.URL, timeout: int, *, transport: httpx.BaseTransport | None = None
+    url: httpx.URL, timeout: int, *, transport: httpx.BaseTransport | None = None, auth: RequestAuth | None = None,
 ) -> int:
-    return get_status_and_origin(url, timeout, transport=transport)[0]
+    return get_status_and_origin(url, timeout, transport=transport, auth=auth)[0]
 
 
 def get_status_and_origin(
-    url: httpx.URL, timeout: int, *, transport: httpx.BaseTransport | None = None
+    url: httpx.URL, timeout: int, *, transport: httpx.BaseTransport | None = None, auth: RequestAuth | None = None,
 ) -> tuple[int, str | None]:
     request = httpx.Request(
         "GET",
         url,
         extensions={"timeout": httpx.Timeout(timeout).as_dict()},
     )
-    if transport is None:
-        transport = httpx.HTTPTransport(verify=True, trust_env=False)
-
     # Envia uma única requisição, sem seguir redirecionamentos nem ler o corpo.
     # O acesso direto ao transporte também evita o log de URLs do cliente HTTPX.
-    with transport:
-        response = transport.handle_request(request)
-        try:
-            return response.status_code, response_origin(response.headers)
-        finally:
-            response.close()
+    stage = None
+    status = None
+    try:
+        with auth.apply(request) if auth is not None else nullcontext():
+            stage = "auth_transport_open"
+            if transport is None:
+                transport = httpx.HTTPTransport(verify=True, trust_env=False)
+            with transport:
+                stage = "request"
+                response = transport.handle_request(request)
+                try:
+                    status = response.status_code
+                    origin = response_origin(response.headers)
+                    stage = "auth_transport_close"
+                finally:
+                    response.close()
+            return status, origin
+    except Exception as error:
+        if auth is None or (stage is None and isinstance(error, AuthError)):
+            raise
+        if stage in ("auth_transport_open", "auth_transport_close"):
+            failure = AuthTransportError(stage, status=status)
+        elif isinstance(error, httpx.TimeoutException):
+            failure = httpx.TimeoutException("Request timed out.")
+        elif isinstance(error, httpx.NetworkError):
+            failure = httpx.NetworkError("Connection failed.")
+        else:
+            failure = httpx.RequestError("HTTP request failed.")
+    # A exceção pública não carrega a requisição nem encadeia a exceção original.
+    raise failure

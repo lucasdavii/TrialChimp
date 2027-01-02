@@ -12,8 +12,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from trialchimp.auth import AuthError, RequestAuth, https_origin, prompt_auth
 from trialchimp.contract import ContractError
 from trialchimp.http_client import (
+    AuthTransportError,
     DocumentFetchError,
     fetch_openapi,
     get_status,
@@ -21,7 +23,7 @@ from trialchimp.http_client import (
 )
 from trialchimp.interaction import failure_decision
 from trialchimp.openapi import MAX_DOCUMENT_BYTES, OpenAPIError, discover
-from trialchimp.presentation import discovery_lines, http_status, smoke_lines
+from trialchimp.presentation import REASONS, discovery_lines, http_status, smoke_lines
 from trialchimp.report import (
     ReportDestinationError,
     ReportFilesystemError,
@@ -154,7 +156,7 @@ def scan(args: argparse.Namespace, *, proxied: bool = False) -> int:
     return 0
 
 
-def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
+def check(args: argparse.Namespace, *, proxied: bool = False, auth: RequestAuth | None = None) -> int:
     compact = getattr(args, "compact", False)
     try:
         if proxied:
@@ -165,8 +167,15 @@ def check(args: argparse.Namespace, *, proxied: bool = False) -> int:
             if origin != "api":
                 print(f"{http_status(status, compact=compact)} from an undetermined origin.", file=sys.stderr)
                 return 1
+        elif auth is not None:
+            status = get_status(args.url, args.timeout, auth=auth)
         else:
             status = get_status(args.url, args.timeout)
+    except AuthTransportError as error:
+        if error.status is not None:
+            print(http_status(error.status, compact=compact))
+        print(f"[{error.code}] {REASONS[error.code]}", file=sys.stderr)
+        return 1
     except httpx.TimeoutException:
         return communication_failure(
             "Request timed out.", "Check server responsiveness or increase --timeout.", compact=compact,
@@ -277,9 +286,29 @@ def run_docker_command(args: argparse.Namespace) -> int:
 
 
 def check_target(args: argparse.Namespace) -> int:
-    if args.project is not None:
-        return run_docker_command(args)
-    return check(args)
+    mode = getattr(args, "auth", None)
+    if mode is None:
+        return run_docker_command(args) if args.project is not None else check(args)
+    try:
+        validate_auth_target(args)
+        with termination_signals():
+            auth = prompt_auth(args.url, mode)
+            try:
+                return check(args, auth=auth)
+            finally:
+                auth.clear()
+    except AuthError as error:
+        print(error, file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("Execution interrupted.", file=sys.stderr)
+        return 130
+
+
+def validate_auth_target(args: argparse.Namespace) -> None:
+    if args.project is not None or args.url is None:
+        raise AuthError("[auth_request] Authentication is only supported with --url.")
+    https_origin(args.url)
 
 
 def scan_target(args: argparse.Namespace) -> int:
@@ -290,7 +319,7 @@ def scan_target(args: argparse.Namespace) -> int:
 
 def execute_smoke(
     plan: SmokePlan, url: httpx.URL, *, proxied: bool = False, selected=None, confirmation=None, policy="continue",
-    on_result=None,
+    on_result=None, auth: RequestAuth | None = None,
 ) -> int:
     async def execute():
         loop = asyncio.get_running_loop()
@@ -298,11 +327,11 @@ def execute_smoke(
         # O sinal agenda o cancelamento na tarefa, sem interromper o event loop.
         with termination_signals(lambda: loop.call_soon_threadsafe(task.cancel)):
             return await run_smoke(plan, url, proxied=proxied, selected=selected, confirmation=confirmation,
-                                   policy=policy, decide=failure_decision if policy == "interactive" else None)
+                                   policy=policy, decide=failure_decision if policy == "interactive" else None, auth=auth)
 
     try:
         result = asyncio.run(execute())
-    except PlanError as error:
+    except (PlanError, AuthError) as error:
         print(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -315,6 +344,8 @@ def execute_smoke(
 def show_smoke(result) -> int:
     for line in smoke_lines(result):
         print(line)
+    if result.transport_failure is not None:
+        print(f"[{result.transport_failure}] {REASONS[result.transport_failure]}", file=sys.stderr)
     if result.stop_reason in ("cancelled", "user_stopped"):
         return 130
     return 0 if result.stop_reason is None and all(case.outcome == "passed" for case in result.cases) else 1
@@ -355,7 +386,11 @@ def maybe_report(args, result, *, started_at, exit_code, document, offer):
 
 def smoke_target(args: argparse.Namespace) -> int:
     started_at = utc_now()
+    mode = getattr(args, "auth", None)
+    auth = None
     try:
+        if mode is not None:
+            validate_auth_target(args)
         cases = tuple(
             SmokeCase(method, path, int(status) if re.fullmatch(r"[0-9]{3}", status) else 0)
             for method, path, status in args.case or ()
@@ -384,6 +419,9 @@ def smoke_target(args: argparse.Namespace) -> int:
             if args.on_failure == "interactive" and not sys.stdin.isatty():
                 raise PlanError("[suite_confirmation] An interactive terminal is required. No cases were sent.")
             args.plan = SmokePlan(cases, args.timeout, document)
+        if mode is not None:
+            with termination_signals():
+                auth = prompt_auth(args.url, mode)
     except OSError:
         print(f"{ContractError('contract_file')} No cases were sent.", file=sys.stderr)
         return 2
@@ -391,7 +429,7 @@ def smoke_target(args: argparse.Namespace) -> int:
         case = " ".join(getattr(error, "__notes__", []))
         print(f"{case} {error} No cases were sent.".lstrip(), file=sys.stderr)
         return 2
-    except PlanError as error:
+    except (PlanError, AuthError) as error:
         print(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -405,6 +443,12 @@ def smoke_target(args: argparse.Namespace) -> int:
     args.results = []
     if args.project is not None:
         code = run_docker_command(args)
+    elif auth is not None:
+        try:
+            code = execute_smoke(args.plan, args.url, selected=args.selected, policy=args.on_failure,
+                                 on_result=args.results.append, auth=auth)
+        finally:
+            auth.clear()
     else:
         code = execute_smoke(args.plan, args.url, selected=args.selected, policy=args.on_failure,
                              on_result=args.results.append)
@@ -463,6 +507,7 @@ def main() -> int:
     target.add_argument("--project", type=Path, help="Trusted local demo directory")
     add_timeout_argument(check_parser)
     check_parser.add_argument("--compact", action="store_true", help="Use concise output")
+    check_parser.add_argument("--auth", choices=("bearer", "api-key"), help="Prompt for an HTTPS credential")
 
     smoke_parser = subparsers.add_parser("test", help="Run explicitly selected HTTP smoke cases")
     smoke_parser.set_defaults(func=smoke_target)
@@ -478,6 +523,7 @@ def main() -> int:
         help="GET or HEAD, an absolute path and expected HTTP status (repeat for more cases)",
     )
     add_timeout_argument(smoke_parser)
+    smoke_parser.add_argument("--auth", choices=("bearer", "api-key"), help="Prompt for an HTTPS credential")
     smoke_parser.add_argument("--openapi", type=Path, help="Validate selected cases against a local OpenAPI JSON file")
     smoke_parser.add_argument("--on-failure", choices=("interactive", "continue", "fail-fast"),
                               help="Choose how to handle failed cases")

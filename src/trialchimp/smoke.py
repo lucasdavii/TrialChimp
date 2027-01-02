@@ -2,11 +2,13 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import InitVar, dataclass, field, replace
 from typing import Literal
 
 import httpx
 
+from trialchimp.auth import AuthError, RequestAuth, private_transport_logs
 from trialchimp.contract import (
     ContractError,
     ResponseContract,
@@ -106,6 +108,37 @@ class SmokeResult:
     cases: tuple[CaseResult, ...]
     contract_mode: bool = False
     stop_reason: str | None = None
+    transport_failure: str | None = None
+
+
+def _direct_transport():
+    return httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0, http2=False)
+
+
+class _AuthenticatedTransport:
+    def __init__(self, transport: httpx.AsyncBaseTransport | None):
+        self.transport = transport
+        self.failure: str | None = None
+
+    async def __aenter__(self) -> httpx.AsyncBaseTransport | None:
+        with private_transport_logs():
+            try:
+                if self.transport is None:
+                    self.transport = _direct_transport()
+                await self.transport.__aenter__()
+            except Exception:  # noqa: BLE001 - Não propaga detalhes internos do transporte autenticado.
+                self.failure = "auth_transport_open"
+                return None
+        return self.transport
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        if self.transport is None or self.failure is not None:
+            return
+        with private_transport_logs():
+            try:
+                await self.transport.__aexit__(exc_type, exc, traceback)
+            except Exception:  # noqa: BLE001 - Preserva os resultados e a causa anterior da interrupção.
+                self.failure = "auth_transport_close"
 
 
 def case_result(plan, index, case, outcome, reason):
@@ -173,8 +206,13 @@ async def run_smoke(
     confirmation: str | None = None,
     policy: FailurePolicy | None = None,
     decide: Callable[[CaseResult, float], Awaitable[Decision]] | None = None,
+    auth: RequestAuth | None = None,
 ) -> SmokeResult:
     validate_origin(url, proxied=proxied)
+    if auth is not None:
+        if proxied:
+            raise AuthError("[auth_request] Authentication is only supported for direct HTTPS requests.")
+        auth.validate_origin(url)
     cases = plan.cases
     if any(hasattr(case, "case_id") for case in cases):
         from copy import deepcopy
@@ -221,11 +259,14 @@ async def run_smoke(
     indices = tuple(i for i in range(len(cases)) if selected is None or i in selected)
     stop = None
     in_flight = None
+    authenticated = _AuthenticatedTransport(transport) if auth is not None else None
     try:
-        if transport is None:
-            transport = httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0, http2=False)
-        async with transport:
-            for i in indices:
+        if authenticated is None and transport is None:
+            transport = _direct_transport()
+        async with (authenticated if authenticated is not None else transport) as opened:
+            if authenticated is not None:
+                transport = opened
+            for i in indices if transport is not None else ():
                 stop = "session_expired" if lease is not None and not lease.active else budget.expired()
                 if stop:
                     break
@@ -236,7 +277,8 @@ async def run_smoke(
                     stop = budget.expired() or "run_deadline"
                     break
                 in_flight = i
-                result = await _run_case(transport, url, i + 1, case, timeout, proxied=proxied, contract=contract)
+                result = await _run_case(transport, url, i + 1, case, timeout, proxied=proxied, contract=contract,
+                                         auth=auth)
                 if hasattr(case, "case_id"):
                     result = replace(result, case_id=case.case_id, checked_contract=bool(contract))
                 results.append(result)
@@ -259,12 +301,14 @@ async def run_smoke(
         stop = "cancelled"
         if in_flight is not None and len(results) < len(indices) and in_flight == indices[len(results)]:
             results.append(case_result(plan, in_flight, cases[in_flight], "interrupted", stop))
+    transport_failure = authenticated.failure if authenticated is not None else None
+    stop = stop or transport_failure
     results.extend(case_result(plan, i, cases[i], "not_run", stop) for i in indices[len(results):])
     return SmokeResult("docker" if proxied else "url", time.monotonic() - started,
-                       tuple(results), bool(plan.contracts), stop)
+                       tuple(results), bool(plan.contracts), stop, transport_failure)
 
 
-async def _run_case(transport, url, index, case, timeout, *, proxied, contract):
+async def _run_case(transport, url, index, case, timeout, *, proxied, contract, auth=None):
     comparisons = getattr(case, "comparisons", ())
     headers = dict(getattr(case, "headers", ()))
     if contract or comparisons:
@@ -280,22 +324,23 @@ async def _run_case(transport, url, index, case, timeout, *, proxied, contract):
     status = origin = None
     try:
         deadline = time.monotonic() + timeout if contract or comparisons else None
-        async with asyncio.timeout(timeout):
-            response = await transport.handle_async_request(request)
-            try:
-                status = response.status_code
-                origin = (response_origin(response.headers) or "unknown") if proxied else "direct"
-                if origin in ("direct", "api") and status == case.expected_status:
-                    if any(name not in response.headers for name in getattr(case, "required_headers", ())):
-                        raise ContractError("suite_header")
-                    if contract or comparisons:
-                        instance = await check_response(contract, response, deadline, read_json=bool(comparisons))
-                        if comparisons:
-                            from trialchimp.suite import verify_values
+        with auth.apply(request) if auth is not None else nullcontext():
+            async with asyncio.timeout(timeout):
+                response = await transport.handle_async_request(request)
+                try:
+                    status = response.status_code
+                    origin = (response_origin(response.headers) or "unknown") if proxied else "direct"
+                    if origin in ("direct", "api") and status == case.expected_status:
+                        if any(name not in response.headers for name in getattr(case, "required_headers", ())):
+                            raise ContractError("suite_header")
+                        if contract or comparisons:
+                            instance = await check_response(contract, response, deadline, read_json=bool(comparisons))
+                            if comparisons:
+                                from trialchimp.suite import verify_values
 
-                            verify_values(instance, comparisons, deadline)
-            finally:
-                await response.aclose()
+                                verify_values(instance, comparisons, deadline)
+                finally:
+                    await response.aclose()
     except ContractError as error:
         incomplete = {"contract_limit", "contract_encoding", "contract_media_parameter"}
         outcome = "inconclusive" if error.code in incomplete else "failed"
@@ -305,6 +350,12 @@ async def _run_case(transport, url, index, case, timeout, *, proxied, contract):
         return CaseResult(index, case.method, case.expected_status, "communication_error", status, origin, "timeout")
     except httpx.RequestError:
         return CaseResult(index, case.method, case.expected_status, "communication_error", status, origin, "transport")
+    except AuthError:
+        raise
+    except Exception:
+        if auth is None:
+            raise
+        return CaseResult(index, case.method, case.expected_status, "communication_error", reason="transport")
     if origin in ("proxy", "unknown"):
         return CaseResult(index, case.method, case.expected_status, "communication_error", status, origin, origin)
     outcome = "passed" if status == case.expected_status else "failed"

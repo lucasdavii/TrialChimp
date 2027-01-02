@@ -75,6 +75,38 @@ print the target URL or response body.
 | `1` | HTTP or communication failure, invalid OpenAPI document, or Docker operation failure |
 | `2` | Invalid or missing arguments |
 
+### Interactive API authentication
+
+Use `--auth bearer` or `--auth api-key` with a direct HTTPS URL. Replace these
+example addresses with an API you are authorized to test.
+
+```console
+python -m trialchimp check --url https://qa.example.com/health --auth bearer
+python -m trialchimp test --url https://qa.example.com --case GET /health 200 --auth api-key
+```
+
+Enter the credential at the hidden prompt. Bearer uses `Authorization` and API
+key uses `X-API-Key`. The credential is used for this command only. The
+terminal must support hidden input. The command aborts if it cannot safely
+ask for the credential. Keep secrets out of command arguments, URLs, suite
+files and reports.
+
+Authentication is limited to `check --url` and `test --url`. The HTTPS
+scheme, normalized host and effective port must match the selected origin.
+Certificate verification stays enabled and redirects are not followed.
+The Docker demo, discovery and unattended execution do not use API credentials.
+Authored suites retain their selection and confirmation rules. OpenAPI response
+contracts still use the existing subset. This option does not interpret OpenAPI
+security schemes.
+
+`check` shows HTTP 401 or 403 as received, with exit code 1. In `test`, a
+case still compares the observed status with its configured expectation.
+Invalid authentication input exits with 2 and interruption exits with 130.
+If the authenticated transport fails to open, no requests are sent. A close
+failure keeps the observed HTTP status or completed cases. Both transport
+failures are reported without connection details and exit with 1 unless the run
+was interrupted or stopped by the user, which keeps exit code 130.
+
 ### Smoke tests
 
 With the local demo running, select each method, path and expected status:

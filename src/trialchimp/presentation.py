@@ -27,6 +27,8 @@ REASONS = {
     "run_deadline": "Execution time budget reached.", "fail_fast": "Stopped by fail-fast.",
     "user_stopped": "Stopped by the user.", "cancelled": "Execution interrupted.",
     "session_expired": "Docker session expired.", "investigation_deadline": "Investigation time budget reached.",
+    "auth_transport_open": "Could not open the authenticated HTTP transport. No requests were sent.",
+    "auth_transport_close": "Could not close the authenticated HTTP transport. Completed results were kept.",
 }
 
 
